@@ -58,10 +58,22 @@ const addAccessLog = (user, event) => {
 
 app.get(
   "/api/health",
-  asyncRoute(async (_req, res) => {
-    await pool.query("SELECT 1");
-    res.json({ status: "ok", database: "connected" });
-  }),
+  async (_req, res) => {
+    try {
+      await pool.query("SELECT 1");
+      res.json({
+        status: "ok",
+        service: "BioLockDB API",
+        database: "connected",
+      });
+    } catch {
+      res.status(503).json({
+        status: "error",
+        service: "BioLockDB API",
+        database: "unavailable",
+      });
+    }
+  },
 );
 app.post(
   "/api/auth/register",

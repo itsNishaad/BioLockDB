@@ -12,6 +12,10 @@ build/
 .env
 .env.*
 !.env.example
+!**/.env.example
+
+# Optional local banking dataset (download separately; do not commit the CSV).
+/indian_banking_transactions.csv
 
 # Cache
 .npm-cache/
