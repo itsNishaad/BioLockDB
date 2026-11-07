@@ -1,15 +1,13 @@
-import { ShieldCheck } from "lucide-react";
+import logo from "../assets/BioLockDB Biometric Logo.png";
+
 export default function Brand({ compact = false }) {
   return (
-    <div className="brand">
-      <span className="brand-mark">
-        <ShieldCheck size={20} />
-      </span>
-      {!compact && (
-        <span>
-          BioLock<span className="brand-light">DB</span>
-        </span>
-      )}
+    <div className={`brand${compact ? " brand-compact" : ""}`}>
+      <img
+        className="brand-logo"
+        src={logo}
+        alt="BioLockDB — Biometric-Gated Row-Level Access"
+      />
     </div>
   );
 }
