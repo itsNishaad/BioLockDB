@@ -1,135 +1,216 @@
-import { useEffect, useState } from "react";
-import { Fingerprint, ShieldCheck } from "lucide-react";
-import { startRegistration } from "@simplewebauthn/browser";
-import Shell from "../components/Shell";
-import { api } from "../services/api";
+import { useState } from "react";
+import { Cloud, KeyRound, Pencil, Plus, Smartphone, Trash2 } from "lucide-react";
+import { useAsync } from "../hooks/useAsync";
+import { useToast } from "../context/ToastContext";
+import { webauthnApi } from "../services/api";
+import { formatDateTime, formatRelative } from "../lib/format";
+import { registerAuthenticator, webauthnUnavailableReason } from "../lib/webauthn";
+import Modal from "../Components/Modal";
+import ReauthDialog from "../Components/ReauthDialog";
+import { Field } from "../Components/forms";
+import { Alert, Badge, Card, EmptyState, LoadError, Loading, PageHeader } from "../Components/ui";
 
-export default function WebAuthn() {
-  const [message, setMessage] = useState("");
+const TRANSPORT_LABEL = {
+  internal: "Built into this device",
+  hybrid: "Phone (cross-device)",
+  usb: "USB",
+  nfc: "NFC",
+  ble: "Bluetooth",
+};
+
+function RenameDialog({ credential, onClose, onSaved }) {
+  const [nickname, setNickname] = useState(credential.nickname || "");
   const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState(null);
-  const [credentials, setCredentials] = useState([]);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-
-  async function loadCredentials() {
-    try {
-      const { data } = await api.get("/webauthn/credentials");
-      setCredentials(data.credentials || []);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    // The loader updates state only after its asynchronous API response.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadCredentials();
-  }, []);
-
-  async function enroll() {
+  async function submit(event) {
+    event.preventDefault();
+    if (!nickname.trim()) return setError("Enter a name.");
     setBusy(true);
-    setMessage("");
-    setError("");
     try {
-      if (!window.isSecureContext || !window.PublicKeyCredential) {
-        throw new Error(
-          "Passkeys are unavailable in this browser context. Open BioLockDB on localhost or use a supported secure browser.",
-        );
-      }
-      const { data: options } = await api.post(
-        "/webauthn/register/options",
-        {},
-      );
-      const response = await startRegistration({ optionsJSON: options });
-      await api.post("/webauthn/register/verify", response);
-      setMessage("Authenticator registered and ready for verification.");
-      await loadCredentials();
-    } catch (e) {
-      setError(
-        e.name === "NotAllowedError"
-          ? "Setup was canceled or timed out. Try again and complete the prompt on your device."
-          : e.message,
-      );
-    } finally {
+      await webauthnApi.rename(credential.id, nickname.trim());
+      onSaved();
+    } catch (caught) {
+      setError(caught.message);
       setBusy(false);
     }
   }
+  return (
+    <Modal title="Rename authenticator" onClose={onClose} busy={busy}>
+      <form className="form" onSubmit={submit}>
+        <Field label="Name" value={nickname} maxLength={60} onChange={(event) => setNickname(event.target.value)} error={error} autoFocus />
+        <div className="form-actions">
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={busy}>
+            {busy ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
-  async function removeCredential(id) {
-    if (
-      !window.confirm(
-        "Remove this authenticator? It can no longer approve sensitive access.",
-      )
-    )
-      return;
-    setError("");
-    setMessage("");
-    setRemoving(id);
-    try {
-      await api.delete(`/webauthn/credentials/${id}`);
-      setMessage("Authenticator removed.");
-      await loadCredentials();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setRemoving(null);
-    }
-  }
+export default function WebAuthn() {
+  const toast = useToast();
+  const credentials = useAsync(() => webauthnApi.credentials(), []);
+  const [dialog, setDialog] = useState(null);
+  const [nickname, setNickname] = useState("");
+  const unsupported = webauthnUnavailableReason();
+  const list = credentials.data?.credentials || [];
+
+  const close = () => setDialog(null);
+  const refresh = () => credentials.reload({ quiet: true });
 
   return (
-    <Shell title="Security settings">
-      <section className="panel security-settings">
-        <div className="security-symbol large">
-          <Fingerprint size={34} />
-        </div>
-        <span className="eyebrow">DEVICE AUTHENTICATION</span>
-        <h2>Protect sensitive transactions</h2>
-        <p className="muted">
-          Register a passkey or platform authenticator. Your device may verify
-          you with a fingerprint, face recognition, PIN, or another supported
-          local method. BioLockDB never receives biometric images.
-        </p>
-        <button className="primary-btn" onClick={enroll} disabled={busy}>
-          {busy
-            ? "Complete setup on your device…"
-            : "Register an authenticator"}
-        </button>
-        {message && <div className="success-note">{message}</div>}
-        {error && <div className="form-error">{error}</div>}
-        <div className="authenticator-list">
-          <h3>Registered authenticators</h3>
-          {loading && <p className="muted">Loading authenticators…</p>}
-          {credentials.map((credential, index) => (
-            <div className="activity-row" key={credential.id}>
-              <Fingerprint size={17} />
-              <div>
-                <strong>Authenticator {credentials.length - index}</strong>
-                <small>
-                  Added {new Date(credential.created_at).toLocaleString()} ·{" "}
-                  {credential.transports?.join(", ") || "Device authenticator"}
-                </small>
-              </div>
-              <button
-                className="row-action danger-link"
-                disabled={busy || removing !== null}
-                onClick={() => removeCredential(credential.id)}
-              >
-                {removing === credential.id ? "Removing…" : "Remove"}
-              </button>
+    <div className="stack-lg">
+      <PageHeader
+        title="Security settings"
+        subtitle="Passkeys and security keys registered to your account. One of them is needed each time you open a protected record."
+        actions={
+          <button
+            className="btn btn-primary"
+            disabled={Boolean(unsupported)}
+            onClick={() => {
+              setNickname("");
+              setDialog({ type: "add" });
+            }}
+          >
+            <Plus size={16} aria-hidden="true" /> Add authenticator
+          </button>
+        }
+      />
+      {unsupported && <Alert tone="warning">{unsupported}</Alert>}
+
+      <div className="grid grid-main-side">
+        <Card title="Registered authenticators" flush>
+          {credentials.loading && !credentials.data ? (
+            <Loading />
+          ) : credentials.error ? (
+            <div className="card-body">
+              <LoadError error={credentials.error} onRetry={credentials.reload} />
             </div>
-          ))}
-          {!loading && !credentials.length && (
-            <p className="muted">No authenticators registered.</p>
+          ) : !list.length ? (
+            <EmptyState icon={KeyRound} title="No authenticators registered">
+              Add a passkey (for example Windows Hello, Touch ID or a phone) or a hardware security key.
+            </EmptyState>
+          ) : (
+            <ul className="list">
+              {list.map((credential) => (
+                <li className="list-item" key={credential.id}>
+                  <span className="list-icon">
+                    {credential.transports?.includes("internal") ? <Smartphone size={16} /> : <KeyRound size={16} />}
+                  </span>
+                  <div className="list-item-main">
+                    <span className="cell-primary">{credential.nickname || "Unnamed authenticator"}</span>
+                    <span className="cell-meta">
+                      Added {formatDateTime(credential.created_at)} ·{" "}
+                      {credential.last_used_at ? `last used ${formatRelative(credential.last_used_at)}` : "no recorded use"}
+                    </span>
+                    <span className="row" style={{ marginTop: 6 }}>
+                      {(credential.transports || []).map((transport) => (
+                        <Badge key={transport}>{TRANSPORT_LABEL[transport] || transport}</Badge>
+                      ))}
+                      {credential.backed_up && (
+                        <Badge icon={Cloud} title="This passkey is synced by its provider (for example iCloud Keychain or Google Password Manager).">
+                          Synced passkey
+                        </Badge>
+                      )}
+                    </span>
+                  </div>
+                  <button
+                    className="icon-button"
+                    aria-label={`Rename ${credential.nickname || "authenticator"}`}
+                    onClick={() => setDialog({ type: "rename", credential })}
+                  >
+                    <Pencil size={15} />
+                  </button>
+                  <button
+                    className="icon-button"
+                    aria-label={`Remove ${credential.nickname || "authenticator"}`}
+                    onClick={() => setDialog({ type: "remove", credential })}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
-        <div className="security-foot">
-          <ShieldCheck size={15} /> Fresh verification is required for sensitive
-          transactions
-        </div>
-      </section>
-    </Shell>
+        </Card>
+
+        <Card title="How device verification works">
+          <div className="stack text-sm muted">
+            <p>
+              When you open a protected record, your browser asks one of the authenticators listed here to sign a one-time challenge. You
+              unlock it the way you normally do — fingerprint, face recognition or PIN.
+            </p>
+            <p>
+              <strong>Your fingerprint or face never leaves your device.</strong> BioLockDB stores only each authenticator’s public key and
+              checks the signature it returns.
+            </p>
+            <p>
+              Only authenticators registered to <strong>your</strong> account are accepted. A phone can be used through your browser’s
+              cross-device (QR code) option only if that phone holds a passkey registered here — scanning a code with any other device does
+              not grant access.
+            </p>
+            <p>Adding or removing an authenticator requires your password, and both actions are recorded in the audit log.</p>
+          </div>
+        </Card>
+      </div>
+
+      {dialog?.type === "add" && (
+        <ReauthDialog
+          title="Add an authenticator"
+          description="Confirm your password, then follow your browser’s prompt to create a passkey or use a security key."
+          confirmLabel="Continue"
+          onClose={close}
+          onConfirm={async (password) => {
+            await registerAuthenticator(password, nickname.trim() || undefined);
+            toast.success("Authenticator added.");
+            close();
+            refresh();
+          }}
+        >
+          <Field
+            label="Name"
+            optional
+            placeholder="For example: Work laptop, YubiKey"
+            value={nickname}
+            maxLength={60}
+            onChange={(event) => setNickname(event.target.value)}
+          />
+        </ReauthDialog>
+      )}
+      {dialog?.type === "remove" && (
+        <ReauthDialog
+          title="Remove authenticator"
+          description={`“${dialog.credential.nickname || "This authenticator"}” will no longer be able to verify your identity. Any unused authorizations it created are revoked.`}
+          confirmLabel="Remove"
+          tone="danger"
+          onClose={close}
+          onConfirm={async (password) => {
+            await webauthnApi.remove(dialog.credential.id, password);
+            toast.success("Authenticator removed.");
+            close();
+            refresh();
+          }}
+        >
+          {list.length === 1 && (
+            <Alert tone="warning">This is your only authenticator. You will not be able to open protected records until you add another.</Alert>
+          )}
+        </ReauthDialog>
+      )}
+      {dialog?.type === "rename" && (
+        <RenameDialog
+          credential={dialog.credential}
+          onClose={close}
+          onSaved={() => {
+            toast.success("Authenticator renamed.");
+            close();
+            refresh();
+          }}
+        />
+      )}
+    </div>
   );
 }

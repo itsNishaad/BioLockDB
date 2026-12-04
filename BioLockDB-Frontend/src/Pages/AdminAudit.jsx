@@ -1,114 +1,154 @@
-import { useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
-import Shell from "../components/Shell";
-import Badge from "../components/Badge";
-import { api } from "../services/api";
+import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { ScrollText, Search } from "lucide-react";
+import { useAsync, useDebounced } from "../hooks/useAsync";
+import { adminApi } from "../services/api";
+import { formatNumber } from "../lib/format";
+import { actionLabel } from "../lib/labels";
+import AuditTable from "../Components/AuditTable";
+import { Card, EmptyState, LoadError, Loading, PageHeader, Pagination } from "../Components/ui";
 
-function AuditRows({ rows }) {
-  return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>USER</th>
-            <th>RECORD</th>
-            <th>ACTION</th>
-            <th>VERIFICATION</th>
-            <th>DECISION</th>
-            <th>TIME</th>
-            <th>DETAIL</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((x) => (
-            <tr key={x.log_id || x.id}>
-              <td>{x.username || x.user_id || "Unknown"}</td>
-              <td>{x.record_id ? `#${x.record_id}` : "—"}</td>
-              <td>{x.action?.replaceAll("_", " ")}</td>
-              <td>{x.verification_status}</td>
-              <td>
-                <Badge tone={x.access_decision === "granted" ? "good" : "warn"}>
-                  {x.access_decision}
-                </Badge>
-              </td>
-              <td>{new Date(x.created_at).toLocaleString()}</td>
-              <td>{x.rejection_reason || "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+const FILTER_KEYS = ["user", "record_id", "action", "decision", "verification", "from", "to"];
+
+/** Converts a local calendar date to the ISO instant at its start (`to` is exclusive: next day). */
+function dayBoundary(value, nextDay = false) {
+  if (!value) return undefined;
+  const date = new Date(`${value}T00:00:00`);
+  if (nextDay) date.setDate(date.getDate() + 1);
+  return date.toISOString();
 }
 
-export default function AdminAudit({ security = false }) {
-  const [logs, setLogs] = useState([]);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("all");
-  const [error, setError] = useState("");
-  useEffect(() => {
-    api
-      .get("/audit/logs")
-      .then((r) => setLogs(r.data.logs || []))
-      .catch((e) => setError(e.message));
-  }, []);
-  const shown = useMemo(
+export default function AdminAudit() {
+  const [params, setParams] = useSearchParams();
+  const [page, setPage] = useState(1);
+  const filters = Object.fromEntries(FILTER_KEYS.map((key) => [key, params.get(key) || ""]));
+  const user = useDebounced(filters.user.trim(), 300);
+  const recordId = useDebounced(filters.record_id.trim(), 300);
+  const recordIdValid = !recordId || /^\d+$/.test(recordId);
+  const setFilter = (key, value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+    setPage(1);
+  };
+
+  const actions = useAsync(() => adminApi.auditActions(), []);
+  const logs = useAsync(
     () =>
-      logs.filter((x) => {
-        const text =
-          `${x.username || ""} ${x.action || ""} ${x.access_decision || ""} ${x.rejection_reason || ""}`.toLowerCase();
-        const isSecurity = ["webauthn_authentication", "login_failed"].includes(
-          x.action,
-        );
-        return (
-          text.includes(query.toLowerCase()) &&
-          (filter === "all" ||
-            (filter === "denied" && x.access_decision === "denied") ||
-            (filter === "failed" &&
-              isSecurity &&
-              x.verification_status === "failed"))
-        );
-      }),
-    [logs, query, filter],
+      recordIdValid
+        ? adminApi.auditLogs({
+            user: user || undefined,
+            record_id: recordId || undefined,
+            action: filters.action || undefined,
+            decision: filters.decision || undefined,
+            verification: filters.verification || undefined,
+            from: dayBoundary(filters.from),
+            to: dayBoundary(filters.to, true),
+            page,
+            page_size: 50,
+          })
+        : Promise.resolve(null),
+    [user, recordId, filters.action, filters.decision, filters.verification, filters.from, filters.to, page],
   );
+  const rows = logs.data?.logs || [];
+  const filtered = FILTER_KEYS.some((key) => filters[key]);
+
   return (
-    <Shell admin title={security ? "Security monitoring" : "Audit logs"}>
-      <div className="welcome-row">
-        <div>
-          <h2>
-            {security
-              ? "Authentication and security events"
-              : "System audit trail"}
-          </h2>
-          <p className="muted">
-            {security
-              ? "Review failed sign-ins, WebAuthn failures and denied access."
-              : "Review security events and database access decisions."}
-          </p>
-        </div>
-      </div>
-      <section className="panel">
-        <div className="filter-row">
-          <div className="search-box">
-            <Search size={16} />
+    <div className="stack-lg">
+      <PageHeader
+        title="Audit log"
+        subtitle="Append-only record of sign-ins, record access, approvals and administrative changes. Entries cannot be edited or deleted, and never contain record contents."
+      />
+      <Card flush>
+        <div className="toolbar">
+          <label className="search-input" style={{ maxWidth: 220 }}>
+            <Search size={16} aria-hidden="true" />
             <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search users, actions, reasons"
+              className="input"
+              type="search"
+              placeholder="Username"
+              aria-label="Filter by actor or affected username (starts with)"
+              value={filters.user}
+              onChange={(event) => setFilter("user", event.target.value)}
             />
-          </div>
-          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
-            <option value="all">All events</option>
-            <option value="denied">Denied access</option>
-            <option value="failed">Failed verification</option>
+          </label>
+          <input
+            className="input"
+            style={{ width: 120 }}
+            inputMode="numeric"
+            placeholder="Record ID"
+            aria-label="Record ID"
+            aria-invalid={!recordIdValid || undefined}
+            value={filters.record_id}
+            onChange={(event) => setFilter("record_id", event.target.value)}
+          />
+          <select className="select" aria-label="Event type" value={filters.action} onChange={(event) => setFilter("action", event.target.value)}>
+            <option value="">All events</option>
+            {(actions.data?.actions || []).map((item) => (
+              <option key={item.action} value={item.action}>
+                {actionLabel(item.action)} ({formatNumber(item.n)})
+              </option>
+            ))}
           </select>
+          <select className="select" aria-label="Decision" value={filters.decision} onChange={(event) => setFilter("decision", event.target.value)}>
+            <option value="">Any decision</option>
+            <option value="granted">Granted</option>
+            <option value="denied">Denied</option>
+          </select>
+          <select className="select" aria-label="Verification" value={filters.verification} onChange={(event) => setFilter("verification", event.target.value)}>
+            <option value="">Any verification</option>
+            <option value="verified">Verified</option>
+            <option value="failed">Failed</option>
+            <option value="expired">Expired</option>
+            <option value="not_required">Not required</option>
+          </select>
+          <label className="row text-sm muted">
+            From
+            <input className="input" type="date" value={filters.from} max={filters.to || undefined} onChange={(event) => setFilter("from", event.target.value)} />
+          </label>
+          <label className="row text-sm muted">
+            To
+            <input className="input" type="date" value={filters.to} min={filters.from || undefined} onChange={(event) => setFilter("to", event.target.value)} />
+          </label>
+          {filtered && (
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setParams({}, { replace: true });
+                setPage(1);
+              }}
+            >
+              Clear
+            </button>
+          )}
         </div>
-        {error && <div className="form-error">{error}</div>}
-        <AuditRows rows={shown} />
-        {!shown.length && !error && (
-          <p className="empty-state">No matching security events.</p>
+        {!recordIdValid ? (
+          <div className="card-body">
+            <p className="field-error">Record ID must be a number.</p>
+          </div>
+        ) : logs.error ? (
+          <div className="card-body">
+            <LoadError error={logs.error} onRetry={logs.reload} />
+          </div>
+        ) : logs.loading && !rows.length ? (
+          <Loading />
+        ) : !rows.length ? (
+          <EmptyState icon={ScrollText} title={filtered ? "No events match these filters" : "No events recorded yet"} />
+        ) : (
+          <AuditTable logs={rows} />
         )}
-      </section>
-    </Shell>
+        {logs.data && rows.length > 0 && (
+          <Pagination
+            page={logs.data.page}
+            pageSize={logs.data.page_size}
+            total={logs.data.total}
+            capped={logs.data.total_is_capped}
+            pageRows={rows.length}
+            onPage={setPage}
+          />
+        )}
+      </Card>
+    </div>
   );
 }

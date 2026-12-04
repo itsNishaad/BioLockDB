@@ -1,222 +1,273 @@
-import { useState } from "react";
-import { ArrowUpRight, Bell, Search, X } from "lucide-react";
-import { useNavigate } from "react-router-dom";
-import { api } from "../services/api";
+import { useEffect, useRef, useState } from "react";
+import { Bell, Menu, Search, X } from "lucide-react";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+import { useDebounced } from "../hooks/useAsync";
+import { accessApi, recordsApi } from "../services/api";
+import { formatRelative } from "../lib/format";
+import { REQUEST_STATUS } from "../lib/labels";
+import ErrorBoundary from "./ErrorBoundary";
 import Sidebar from "./Sidebar";
+import { SensitivityBadge } from "./ui";
 
-export default function Shell({ children, admin = false, title = "Overview" }) {
+/** Closes a popover on outside click or Escape. */
+function useDismiss(open, onClose) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointer = (event) => {
+      if (ref.current && !ref.current.contains(event.target)) onClose();
+    };
+    const onKey = (event) => event.key === "Escape" && onClose();
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open, onClose]);
+  return ref;
+}
+
+function RecordSearch({ searchBase }) {
   const navigate = useNavigate();
-  const [search, setSearch] = useState("");
-  const [results, setResults] = useState(null);
-  const [searchError, setSearchError] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [notifications, setNotifications] = useState(null);
-  const [notificationError, setNotificationError] = useState("");
-  const [loadingNotifications, setLoadingNotifications] = useState(false);
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  // `query` records which search the results belong to; while it differs from the current
+  // text, the results are still loading.
+  const [state, setState] = useState({ query: "", results: [], error: "" });
+  const debounced = useDebounced(query.trim(), 250);
+  const ref = useDismiss(open, () => setOpen(false));
 
-  async function searchWorkspace(event) {
-    event.preventDefault();
-    const query = search.trim();
-    if (query.length < 2) {
-      setSearchError("Enter at least 2 characters to search transactions.");
-      setResults([]);
-      return;
-    }
-    setSearching(true);
-    setSearchError("");
+  useEffect(() => {
+    if (debounced.length < 2) return undefined;
+    let active = true;
+    recordsApi
+      .list({ q: debounced, page_size: 6 })
+      .then((data) => active && setState({ query: debounced, results: data.records, error: "" }))
+      .catch((error) => active && setState({ query: debounced, results: [], error: error.message }));
+    return () => {
+      active = false;
+    };
+  }, [debounced]);
+
+  const show = open && debounced.length >= 2;
+  return (
+    <div className="topbar-search" ref={ref}>
+      <form
+        role="search"
+        className="search-input"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (query.trim()) {
+            setOpen(false);
+            navigate(`${searchBase}?q=${encodeURIComponent(query.trim())}`);
+          }
+        }}
+      >
+        <Search size={16} aria-hidden="true" />
+        <input
+          className="input"
+          placeholder="Search by record name or customer ID"
+          aria-label="Search records by record name or customer ID prefix"
+          value={query}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setOpen(true);
+          }}
+        />
+      </form>
+      {show && (
+        <div className="popover" role="region" aria-live="polite" aria-label="Search results">
+          <div className="popover-header">Records matching “{debounced}”</div>
+          <div className="popover-list">
+            {state.query !== debounced ? (
+              <p className="popover-item muted">Searching…</p>
+            ) : state.error ? (
+              <p className="popover-item muted">{state.error}</p>
+            ) : state.results.length ? (
+              state.results.map((record) => (
+                <Link
+                  key={record.id}
+                  className="popover-item"
+                  to={`/records/${record.id}`}
+                  onClick={() => {
+                    setOpen(false);
+                    setQuery("");
+                  }}
+                >
+                  <span className="row" style={{ justifyContent: "space-between" }}>
+                    <strong className="mono">{record.record_name}</strong>
+                    <SensitivityBadge level={record.sensitivity_level} />
+                  </span>
+                  <span className="subtle">
+                    {record.category}
+                    {record.customer_id ? ` · ${record.customer_id}` : ""}
+                  </span>
+                </Link>
+              ))
+            ) : (
+              <p className="popover-item muted">No records start with “{debounced}”.</p>
+            )}
+          </div>
+          <button
+            className="popover-footer"
+            onClick={() => {
+              setOpen(false);
+              navigate(`${searchBase}?q=${encodeURIComponent(debounced)}`);
+            }}
+          >
+            See all results
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Notifications({ isAdmin, pendingCount }) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState({ items: [], loading: false, error: "" });
+  const ref = useDismiss(open, () => setOpen(false));
+  const target = isAdmin ? "/admin/requests" : "/dashboard/requests";
+
+  async function toggle() {
+    if (open) return setOpen(false);
+    setOpen(true);
+    setState({ items: [], loading: true, error: "" });
     try {
-      const { data } = await api.get("/records", {
-        params: { q: query, limit: 8, domain: "banking" },
-      });
-      setResults(data.records || []);
+      const data = await accessApi.requests(isAdmin ? { status: "pending", page_size: 8 } : { page_size: 8 });
+      setState({ items: data.requests, loading: false, error: "" });
     } catch (error) {
-      setResults([]);
-      setSearchError(error.message || "Search could not be completed.");
-    } finally {
-      setSearching(false);
+      setState({ items: [], loading: false, error: error.message });
     }
-  }
-
-  function openRecord(id) {
-    setResults(null);
-    setSearch("");
-    navigate(`/records/${id}`);
-  }
-
-  async function toggleNotifications() {
-    if (notifications) {
-      setNotifications(null);
-      setNotificationError("");
-      return;
-    }
-    setNotifications([]);
-    setLoadingNotifications(true);
-    setNotificationError("");
-    try {
-      const { data } = await api.get("/access/requests");
-      const requests = data.requests || [];
-      setNotifications(
-        admin
-          ? requests.filter((request) => request.request_status === "pending")
-          : requests.slice(0, 8),
-      );
-    } catch (error) {
-      setNotificationError(error.message || "Notifications could not be loaded.");
-      setNotifications([]);
-    } finally {
-      setLoadingNotifications(false);
-    }
-  }
-
-  function openNotifications() {
-    setNotifications(null);
-    navigate(admin ? "/admin/requests" : "/dashboard/requests");
   }
 
   return (
-    <div className="app-shell">
-      <Sidebar admin={admin} />
-      <main className="main-area">
-        <header className="topbar">
-          <div>
-            <span className="eyebrow">
-              {admin ? "ADMINISTRATION" : "SECURE WORKSPACE"}
-            </span>
-            <h1>{title}</h1>
+    <div className="popover-anchor" ref={ref}>
+      <button
+        className="icon-button"
+        aria-label={isAdmin && pendingCount ? `Notifications, ${pendingCount} pending requests` : "Notifications"}
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        <Bell size={17} />
+        {isAdmin && pendingCount > 0 && <span className="dot" aria-hidden="true" />}
+      </button>
+      {open && (
+        <div className="popover" role="dialog" aria-label="Notifications">
+          <div className="popover-header">{isAdmin ? "Requests awaiting review" : "Your recent requests"}</div>
+          <div className="popover-list">
+            {state.loading ? (
+              <p className="popover-item muted">Loading…</p>
+            ) : state.error ? (
+              <p className="popover-item muted">{state.error}</p>
+            ) : state.items.length ? (
+              state.items.map((request) => (
+                <Link
+                  key={request.id}
+                  className="popover-item"
+                  to={isAdmin ? `/admin/requests?id=${request.id}` : `/records/${request.record_id}`}
+                  onClick={() => setOpen(false)}
+                >
+                  <strong>
+                    {isAdmin
+                      ? `${request.full_name || request.username} requested access`
+                      : `${REQUEST_STATUS[request.effective_status]?.label || request.effective_status}: ${request.record_name || `record #${request.record_id}`}`}
+                  </strong>
+                  <span className="subtle">
+                    {isAdmin ? `${request.record_name || `Record #${request.record_id}`} · ` : ""}
+                    {formatRelative(request.decided_at || request.created_at)}
+                  </span>
+                </Link>
+              ))
+            ) : (
+              <p className="popover-item muted">{isAdmin ? "No requests are waiting for review." : "You have no access requests yet."}</p>
+            )}
           </div>
-          <div className="top-actions">
-            <div className="workspace-search">
-              <form className="search-box" role="search" onSubmit={searchWorkspace}>
-                <Search size={16} aria-hidden="true" />
-                <input
-                  aria-label="Search transactions by ID, category, or customer ID"
-                  placeholder="Search transactions or customers"
-                  value={search}
-                  onChange={(event) => {
-                    setSearch(event.target.value);
-                    if (!event.target.value.trim()) {
-                      setResults(null);
-                      setSearchError("");
-                    }
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setResults(null);
-                      setSearchError("");
-                    }
-                  }}
-                />
-                {search && (
-                  <button
-                    className="search-clear"
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => {
-                      setSearch("");
-                      setResults(null);
-                      setSearchError("");
-                    }}
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </form>
-              {(results || searchError) && (
-                <div className="search-results" role="region" aria-live="polite">
-                  {searching ? (
-                    <p className="search-hint">Searching transactions…</p>
-                  ) : searchError ? (
-                    <p className="search-hint">{searchError}</p>
-                  ) : results.length ? (
-                    <>
-                      <div className="search-results-heading">
-                        <span>TRANSACTIONS</span>
-                        <span>{results.length} shown</span>
-                      </div>
-                      {results.map((record) => (
-                        <button
-                          className="search-result"
-                          key={record.id}
-                          type="button"
-                          onClick={() => openRecord(record.id)}
-                        >
-                          <span>
-                            <strong>{record.record_name}</strong>
-                            <small>{record.category} · Row #{record.id}</small>
-                          </span>
-                          <ArrowUpRight size={15} />
-                        </button>
-                      ))}
-                    </>
-                  ) : (
-                    <p className="search-hint">No matching transactions found.</p>
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="notification-menu">
-              <button
-                className="icon-btn"
-                aria-label="Notifications"
-                aria-expanded={notifications !== null}
-                onClick={toggleNotifications}
-              >
-                <Bell size={17} />
-              </button>
-              {notifications !== null && (
-                <section className="notification-popover" aria-label="Notifications">
-                  <div className="notification-heading">
-                    <div>
-                      <strong>{admin ? "Pending access requests" : "Request updates"}</strong>
-                      <small>{admin ? "Needs your review" : "Your recent activity"}</small>
-                    </div>
-                    <button
-                      className="search-clear"
-                      aria-label="Close notifications"
-                      onClick={() => setNotifications(null)}
-                    >
-                      <X size={15} />
-                    </button>
-                  </div>
-                  {loadingNotifications ? (
-                    <p className="search-hint">Loading notifications…</p>
-                  ) : notificationError ? (
-                    <p className="search-hint">{notificationError}</p>
-                  ) : notifications.length ? (
-                    <div className="notification-list">
-                      {notifications.slice(0, 8).map((request) => (
-                        <button
-                          className="notification-item"
-                          key={request.id}
-                          onClick={openNotifications}
-                        >
-                          <span className={`notification-dot status-${request.request_status}`} />
-                          <span className="notification-copy">
-                            <strong>
-                              {admin
-                                ? `${request.username} requested access`
-                                : `Request ${request.request_status}`}
-                            </strong>
-                            <small>{request.record_name} · {new Date(request.created_at).toLocaleDateString()}</small>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="search-hint">
-                      {admin ? "No access requests need review." : "No access request updates yet."}
-                    </p>
-                  )}
-                  <button className="notification-footer" onClick={openNotifications}>
-                    {admin ? "Review access requests" : "View my requests"}
-                  </button>
-                </section>
-              )}
-            </div>
+          <Link className="popover-footer" to={target} onClick={() => setOpen(false)}>
+            {isAdmin ? "Review all requests" : "View all requests"}
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const SECTION_TITLES = [
+  ["/admin/users", "Users"],
+  ["/admin/customers", "Customer assignments"],
+  ["/admin/records", "Records"],
+  ["/admin/requests", "Access requests"],
+  ["/admin/audit", "Audit log"],
+  ["/admin/security", "Security monitoring"],
+  ["/admin", "Overview"],
+  ["/dashboard/requests", "Access requests"],
+  ["/dashboard/history", "Access history"],
+  ["/dashboard", "Overview"],
+  ["/records/", "Record details"],
+  ["/records", "Record explorer"],
+  ["/security", "Security settings"],
+  ["/profile", "Profile"],
+];
+
+export default function Shell() {
+  const { user } = useAuth();
+  const location = useLocation();
+  const isAdmin = user.role === "admin";
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pending, setPending] = useState(0);
+  const title = SECTION_TITLES.find(([prefix]) => location.pathname.startsWith(prefix))?.[1] || "";
+
+  // The admin pending-request count is refreshed on navigation (a cheap, capped count query).
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let active = true;
+    accessApi
+      .requests({ status: "pending", page_size: 1 })
+      .then((data) => active && setPending(data.total))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, location.pathname]);
+
+  useEffect(() => {
+    document.title = title ? `${title} · BioLockDB` : "BioLockDB";
+  }, [title]);
+
+  return (
+    <div className="app-shell">
+      <a className="sr-only" href="#main">
+        Skip to content
+      </a>
+      <Sidebar open={menuOpen} onNavigate={() => setMenuOpen(false)} counts={{ pending }} />
+      {menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+      <div className="main">
+        <header className="topbar">
+          <button
+            className="icon-button menu-button"
+            aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((value) => !value)}
+          >
+            {menuOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
+          <div className="topbar-title">
+            {isAdmin ? "Administration" : "Workspace"} / <strong>{title}</strong>
+          </div>
+          <div className="topbar-actions">
+            <RecordSearch searchBase={isAdmin ? "/admin/records" : "/records"} />
+            <Notifications isAdmin={isAdmin} pendingCount={pending} />
           </div>
         </header>
-        <div className="page-content">{children}</div>
-      </main>
+        <main id="main" className="page" tabIndex={-1}>
+          <ErrorBoundary resetKey={location.pathname}>
+            <Outlet />
+          </ErrorBoundary>
+        </main>
+      </div>
     </div>
   );
 }

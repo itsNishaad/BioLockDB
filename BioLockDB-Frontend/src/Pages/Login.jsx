@@ -1,111 +1,77 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { Fingerprint, Eye, EyeOff, LockKeyhole, Shield } from "lucide-react";
-import Brand from "../components/Brand";
-import Field from "../components/Field";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { LogIn } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { Field, PasswordField } from "../Components/forms";
+import { Alert } from "../Components/ui";
+import AuthLayout from "./AuthLayout";
+
 export default function Login() {
-  const [identity, setIdentity] = useState("");
+  const { login, notice, clearNotice } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const created = location.state?.created;
+  const [identity, setIdentity] = useState(location.state?.username || "");
   const [password, setPassword] = useState("");
-  const [show, setShow] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const { login } = useAuth();
-  const navigate = useNavigate();
-  async function submit(e) {
-    e.preventDefault();
-    setError("");
-    if (!identity.trim() || !password) {
-      setError("Enter your username or email and password.");
-      return;
-    }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!identity.trim() || !password) return setError("Enter your username or email and your password.");
     setBusy(true);
+    setError("");
     try {
-      const user = await login(identity, password);
-      navigate(user.role === "admin" ? "/admin" : "/dashboard");
-    } catch (err) {
-      setError(err.message);
+      const user = await login(identity.trim(), password);
+      clearNotice();
+      const from = location.state?.from;
+      const allowed = from && (user.role === "admin" ? !from.startsWith("/dashboard") : !from.startsWith("/admin"));
+      navigate(allowed ? from : user.role === "admin" ? "/admin" : "/dashboard", { replace: true });
+    } catch (caught) {
+      setError(caught.message);
+      setPassword("");
     } finally {
       setBusy(false);
     }
   }
+
   return (
-    <div className="auth-page">
-      <div className="auth-visual">
-        <Brand />
-        <div className="visual-content">
-          <div className="visual-orb">
-            <Fingerprint size={62} />
-          </div>
-          <p className="eyebrow">IDENTITY-BOUND DATA SECURITY</p>
-          <h1>
-            Your data.
-            <br />
-            Under your control.
-          </h1>
-          <p>
-            Protect sensitive transactions with database-enforced access and fresh
-            device verification.
-          </p>
-          <div className="visual-foot">
-            <span className="live-dot" /> All systems operational <span>•</span>{" "}
-            WebAuthn ready
-          </div>
-        </div>
+    <AuthLayout title="Sign in">
+      <h2>Sign in</h2>
+      <p className="page-subtitle">Use your BioLockDB username or email address.</p>
+      <div className="stack">
+        {created && (
+          <Alert tone="success" title="Account created">
+            Sign in to continue. An administrator assigns the customer accounts you can access.
+          </Alert>
+        )}
+        {notice && !created && <Alert tone="warning">{notice}</Alert>}
+        <form className="form" onSubmit={submit} noValidate>
+          <Field
+            label="Username or email"
+            value={identity}
+            onChange={(event) => setIdentity(event.target.value)}
+            autoComplete="username"
+            autoFocus={!identity}
+            maxLength={254}
+          />
+          <PasswordField
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete="current-password"
+            autoFocus={Boolean(identity)}
+            maxLength={128}
+          />
+          {error && <Alert tone="danger">{error}</Alert>}
+          <button className="btn btn-primary btn-block" disabled={busy}>
+            <LogIn size={16} aria-hidden="true" />
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
       </div>
-      <main className="auth-panel">
-        <div className="auth-box">
-          <div className="mobile-brand">
-            <Brand />
-          </div>
-          <div className="auth-kicker">
-            <LockKeyhole size={16} /> SECURE SIGN IN
-          </div>
-          <h2>Welcome back</h2>
-          <p className="muted">Sign in to your BioLockDB workspace.</p>
-          <form onSubmit={submit} className="auth-form">
-            <Field
-              label="Username or email"
-              value={identity}
-              onChange={(e) => setIdentity(e.target.value)}
-              autoComplete="username"
-              placeholder="you@organization.com"
-            />
-            <label className="field">
-              <span>Password</span>
-              <div className="password-wrap">
-                <input
-                  type={show ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete="current-password"
-                  placeholder="Enter your password"
-                />
-                <button
-                  type="button"
-                  aria-label={show ? "Hide password" : "Show password"}
-                  onClick={() => setShow(!show)}
-                >
-                  {show ? <EyeOff size={17} /> : <Eye size={17} />}
-                </button>
-              </div>
-            </label>
-            {error && <div className="form-error">{error}</div>}
-            <button className="primary-btn wide" disabled={busy}>
-              {busy ? "Signing in…" : "Sign in securely"}
-            </button>
-          </form>
-          <p className="auth-switch">
-            New to BioLockDB? <Link to="/register">Create an account</Link>
-          </p>
-          <div className="auth-note">
-            <Shield size={15} /> Protected by database-level access controls
-          </div>
-        </div>
-        <footer className="auth-footer">
-          © 2026 BioLockDB <span>•</span> Privacy-first by design
-        </footer>
-      </main>
-    </div>
+      <p className="auth-switch">
+        New to BioLockDB? <Link to="/register">Create an account</Link>
+      </p>
+    </AuthLayout>
   );
 }

@@ -1,295 +1,421 @@
-import { useEffect, useState } from "react";
-import { Plus, Pencil, Trash2 } from "lucide-react";
-import Shell from "../components/Shell";
-import Badge from "../components/Badge";
-import { api } from "../services/api";
+import { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Database, Fingerprint, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { useToast } from "../context/ToastContext";
+import { useAsync, useDebounced } from "../hooks/useAsync";
+import { useDeviceVerification } from "../hooks/useDeviceVerification";
+import { recordsApi } from "../services/api";
+import { formatDate } from "../lib/format";
+import { SENSITIVITY, SENSITIVITY_LEVELS } from "../lib/labels";
+import Modal from "../Components/Modal";
+import VerificationNotice from "../Components/VerificationNotice";
+import { Field } from "../Components/forms";
+import {
+  Alert,
+  Card,
+  EmptyState,
+  LoadError,
+  PageHeader,
+  Pagination,
+  SensitivityBadge,
+  SkeletonRows,
+} from "../Components/ui";
 
-const blank = {
-  record_name: "",
-  category: "",
-  sensitivity_level: "normal",
-  record_data: "{}",
-};
-export default function AdminRecords() {
-  const [records, setRecords] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [query, setQuery] = useState("");
-  const [sensitivity, setSensitivity] = useState("");
-  const [offset, setOffset] = useState(0);
-  const pageSize = 50;
-  const [form, setForm] = useState(blank);
-  const [editing, setEditing] = useState(null);
-  const [error, setError] = useState("");
+const RANK = { public: 0, normal: 1, sensitive: 2, highly_sensitive: 3 };
+const isProtected = (level) => level === "sensitive" || level === "highly_sensitive";
+
+/**
+ * Create or edit a record. Metadata changes need no verification, except lowering a protected
+ * record's classification. Reading or changing a protected record's contents always needs a
+ * fresh device verification, enforced by PostgreSQL.
+ */
+function RecordEditor({ record, onClose, onSaved }) {
+  const creating = !record;
+  const verification = useDeviceVerification(record?.id);
+  const [form, setForm] = useState({
+    record_name: record?.record_name || "",
+    category: record?.category || "",
+    sensitivity_level: record?.sensitivity_level || "normal",
+    customer_id: record?.customer_id || "",
+  });
+  const [payload, setPayload] = useState(creating ? "{\n  \n}" : null);
+  const [loadingPayload, setLoadingPayload] = useState(false);
   const [busy, setBusy] = useState(false);
-  async function load(nextOffset = offset, filters = {}) {
-    try {
-      const { data } = await api.get("/records", {
-        params: {
-          domain: "banking",
-          q: (filters.query ?? query).trim(),
-          sensitivity: filters.sensitivity ?? sensitivity,
-          limit: pageSize,
-          offset: nextOffset,
-        },
-      });
-      setRecords(data.records || []);
-      setTotal(data.total || 0);
-      setOffset(nextOffset);
-      setError("");
-    } catch (e) {
-      setError(e.message);
+  const [error, setError] = useState("");
+  const set = (key) => (event) => setForm({ ...form, [key]: event.target.value });
+
+  const wasProtected = record && isProtected(record.sensitivity_level);
+  const lowering = wasProtected && RANK[form.sensitivity_level] < RANK[record.sensitivity_level];
+  const needsVerification = Boolean(record) && wasProtected && (payload !== null || lowering);
+
+  async function loadPayload() {
+    setError("");
+    if (!wasProtected) {
+      setLoadingPayload(true);
+      try {
+        const { record: full } = await recordsApi.read(record.id);
+        setPayload(JSON.stringify(full.record_data, null, 2));
+      } catch (caught) {
+        setError(caught.message);
+      } finally {
+        setLoadingPayload(false);
+      }
+      return;
+    }
+    const result = await verification.run((authorization) => recordsApi.readProtected(record.id, authorization));
+    if (result) {
+      setPayload(JSON.stringify(result.record.record_data, null, 2));
+      verification.reset();
     }
   }
-  useEffect(() => {
-    // The loader updates state only after its asynchronous API response.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    load();
-    // Initial load intentionally uses the default filters; later loads are user-triggered.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  function reset() {
-    setForm(blank);
-    setEditing(null);
-  }
-  async function edit(record) {
+
+  async function submit(event) {
+    event.preventDefault();
     setError("");
-    try {
-      const { data } = await api.get(`/records/${record.id}`);
-      setForm({
-        ...data.record,
-        record_data: JSON.stringify(data.record.record_data || {}, null, 2),
-      });
-      setEditing(record.id);
-    } catch (e) {
-      setError(e.message);
+    if (!form.record_name.trim() || !form.category.trim()) return setError("Record name and category are required.");
+    const body = {
+      record_name: form.record_name.trim(),
+      category: form.category.trim(),
+      sensitivity_level: form.sensitivity_level,
+      customer_id: form.customer_id.trim() || null,
+    };
+    if (payload !== null) {
+      try {
+        const parsed = JSON.parse(payload || "{}");
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+        body.record_data = parsed;
+      } catch {
+        return setError("Record contents must be a valid JSON object.");
+      }
     }
-  }
-  async function save(e) {
-    e.preventDefault();
-    setError("");
-    let record_data;
-    try {
-      record_data = JSON.parse(form.record_data || "{}");
-    } catch {
-      return setError("Record data must be valid JSON.");
+    if (needsVerification) {
+      const result = await verification.run((authorization) => recordsApi.update(record.id, body, authorization));
+      if (result) onSaved("Record updated.");
+      return;
     }
     setBusy(true);
     try {
-      const payload = { ...form, record_data };
-      if (editing) await api.put(`/records/${editing}`, payload);
-      else await api.post("/records", payload);
-      reset();
-      await load();
-    } catch (e) {
-      setError(e.message);
-    } finally {
+      if (creating) await recordsApi.create(body);
+      else await recordsApi.update(record.id, body);
+      onSaved(creating ? "Record created." : "Record updated.");
+    } catch (caught) {
+      setError(caught.message);
       setBusy(false);
     }
   }
-  async function remove(record) {
-    if (!window.confirm(`Delete ${record.record_name}?`)) return;
+
+  const working = busy || verification.busy || loadingPayload;
+  return (
+    <Modal
+      title={creating ? "Create record" : `Edit ${record.record_name}`}
+      description={creating ? "New records are visible to the assigned customer's owner according to their classification." : undefined}
+      onClose={onClose}
+      busy={working}
+      wide
+    >
+      <form className="form" onSubmit={submit}>
+        <div className="form-grid">
+          <Field label="Record name" value={form.record_name} onChange={set("record_name")} maxLength={200} autoFocus />
+          <Field label="Category" value={form.category} onChange={set("category")} maxLength={80} />
+          <Field
+            as="select"
+            label="Classification"
+            value={form.sensitivity_level}
+            onChange={set("sensitivity_level")}
+            hint={SENSITIVITY[form.sensitivity_level].description}
+          >
+            {SENSITIVITY_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {SENSITIVITY[level].label}
+              </option>
+            ))}
+          </Field>
+          <Field
+            label="Customer ID"
+            optional
+            value={form.customer_id}
+            onChange={set("customer_id")}
+            maxLength={80}
+            hint="Records without a customer are visible only to administrators."
+          />
+        </div>
+        {lowering && (
+          <Alert tone="warning">
+            Lowering a protected record’s classification exposes it to fewer checks, so it requires your device verification.
+          </Alert>
+        )}
+        {payload === null ? (
+          <div className="row">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={loadPayload} disabled={working}>
+              {wasProtected ? <Fingerprint size={14} aria-hidden="true" /> : <Pencil size={14} aria-hidden="true" />}
+              {wasProtected ? "Verify to edit contents" : loadingPayload ? "Loading…" : "Edit contents"}
+            </button>
+            <span className="subtle">
+              {wasProtected ? "Opening the contents uses one device verification; saving changes uses another." : "Opening the contents is audited."}
+            </span>
+          </div>
+        ) : (
+          <Field
+            as="textarea"
+            label="Record contents (JSON object)"
+            className="mono"
+            rows={12}
+            value={payload}
+            onChange={(event) => setPayload(event.target.value)}
+            spellCheck={false}
+          />
+        )}
+        <VerificationNotice stage={verification.stage} error={verification.error} />
+        {error && <Alert tone="danger">{error}</Alert>}
+        <div className="form-actions">
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={working}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={working}>
+            {needsVerification && <Fingerprint size={16} aria-hidden="true" />}
+            {working ? "Working…" : needsVerification ? "Verify and save" : creating ? "Create record" : "Save changes"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function DeleteRecord({ record, onClose, onDeleted }) {
+  const verification = useDeviceVerification(record.id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const protectedRecord = isProtected(record.sensitivity_level);
+
+  async function remove() {
     setError("");
+    if (protectedRecord) {
+      const done = await verification.run(async (authorization) => {
+        await recordsApi.remove(record.id, authorization);
+        return true;
+      });
+      if (done) onDeleted();
+      return;
+    }
+    setBusy(true);
     try {
-      await api.delete(`/records/${record.id}`);
-      await load();
-    } catch (e) {
-      setError(e.message);
+      await recordsApi.remove(record.id);
+      onDeleted();
+    } catch (caught) {
+      setError(caught.message);
+      setBusy(false);
     }
   }
+
+  const working = busy || verification.busy;
   return (
-    <Shell admin title="Record management">
-      <div className="welcome-row">
-        <div>
-          <h2>Transactions and classifications</h2>
-          <p className="muted">
-            Create transaction records, edit their content, and set sensitivity
-            levels enforced by PostgreSQL.
-          </p>
-        </div>
+    <Modal
+      title={`Delete ${record.record_name}?`}
+      description="The record is permanently removed. The deletion is recorded in the audit log."
+      onClose={onClose}
+      busy={working}
+      footer={
+        <>
+          <button className="btn btn-secondary" onClick={onClose} disabled={working}>
+            Cancel
+          </button>
+          <button className="btn btn-danger-solid" onClick={remove} disabled={working}>
+            {protectedRecord && <Fingerprint size={16} aria-hidden="true" />}
+            {working ? "Working…" : protectedRecord ? "Verify and delete" : "Delete record"}
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        {protectedRecord && <p className="muted text-sm">This record is {SENSITIVITY[record.sensitivity_level].label.toLowerCase()}, so deleting it requires your device verification.</p>}
+        <VerificationNotice stage={verification.stage} error={verification.error} />
+        {error && <Alert tone="danger">{error}</Alert>}
       </div>
-      <section className="panel form-panel">
-        <div className="panel-heading">
-          <div>
-            <span className="eyebrow">
-              {editing ? "EDIT RECORD" : "NEW RECORD"}
-            </span>
-            <h3>
-              {editing
-                ? `Edit transaction #${editing}`
-                : "Create a transaction"}
-            </h3>
-          </div>
-          {editing && (
-            <button className="outline-btn" onClick={reset}>
-              Cancel edit
-            </button>
-          )}
-        </div>
-        {error && <div className="form-error">{error}</div>}
-        <form className="record-admin-form" onSubmit={save}>
-          <label className="field">
-            <span>Transaction name / ID</span>
-            <input
-              required
-              value={form.record_name}
-              onChange={(e) =>
-                setForm({ ...form, record_name: e.target.value })
-              }
-            />
-          </label>
-          <label className="field">
-            <span>Category</span>
-            <input
-              required
-              value={form.category}
-              onChange={(e) => setForm({ ...form, category: e.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>Sensitivity</span>
-            <select
-              value={form.sensitivity_level}
-              onChange={(e) =>
-                setForm({ ...form, sensitivity_level: e.target.value })
-              }
-            >
-              {["public", "normal", "sensitive", "highly_sensitive"].map(
-                (x) => (
-                  <option key={x}>{x}</option>
-                ),
-              )}
-            </select>
-          </label>
-          <label className="field span-two">
-            <span>Protected record data (JSON)</span>
-            <textarea
-              rows={4}
-              value={form.record_data}
-              onChange={(e) =>
-                setForm({ ...form, record_data: e.target.value })
-              }
-            />
-          </label>
-          <button className="primary-btn span-two" disabled={busy}>
-            <Plus size={15} />
-            {busy ? "Saving…" : editing ? "Save changes" : "Create transaction"}
+    </Modal>
+  );
+}
+
+export default function AdminRecords() {
+  const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const [dialog, setDialog] = useState(null);
+  const search = params.get("q") || "";
+  const q = useDebounced(search.trim(), 350);
+  const filters = {
+    sensitivity: params.get("sensitivity") || "",
+    category: params.get("category") || "",
+    customer: params.get("customer") || "",
+    unassigned: params.get("unassigned") || "",
+    dir: params.get("dir") === "asc" ? "asc" : "desc",
+    page: Number(params.get("page")) || 1,
+    page_size: Number(params.get("page_size")) || 25,
+  };
+  const customer = useDebounced(filters.customer.trim(), 350);
+  const setFilter = (key, value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (key !== "page") next.delete("page");
+    setParams(next, { replace: true });
+  };
+
+  const categories = useAsync(() => recordsApi.categories(), []);
+  const list = useAsync(
+    () =>
+      recordsApi.list({
+        q: q || undefined,
+        sensitivity: filters.sensitivity || undefined,
+        category: filters.category || undefined,
+        customer: customer || undefined,
+        unassigned: filters.unassigned || undefined,
+        dir: filters.dir,
+        page: filters.page,
+        page_size: filters.page_size,
+      }),
+    [q, customer, filters.sensitivity, filters.category, filters.unassigned, filters.dir, filters.page, filters.page_size],
+  );
+  const records = list.data?.records || [];
+  const done = (message) => {
+    toast.success(message);
+    setDialog(null);
+    list.reload({ quiet: true });
+  };
+
+  return (
+    <div className="stack-lg">
+      <PageHeader
+        title="Records"
+        subtitle="Record metadata and classification. Opening, editing or deleting a protected record’s contents requires your device verification."
+        actions={
+          <button className="btn btn-primary" onClick={() => setDialog({ type: "edit", record: null })}>
+            <Plus size={16} aria-hidden="true" /> Create record
           </button>
-        </form>
-      </section>
-      <section className="panel">
-        <form
-          className="filter-row"
-          onSubmit={(event) => {
-            event.preventDefault();
-            load(0);
-          }}
-        >
-          <div className="search-box">
+        }
+      />
+      <Card flush>
+        <div className="toolbar">
+          <label className="search-input">
+            <Search size={16} aria-hidden="true" />
             <input
-              aria-label="Search transactions"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search transaction ID, category, or customer ID"
+              className="input"
+              type="search"
+              placeholder="Record name or customer ID (starts with)"
+              aria-label="Search records"
+              value={search}
+              onChange={(event) => setFilter("q", event.target.value)}
             />
-          </div>
-          <select
-            aria-label="Filter by sensitivity"
-            value={sensitivity}
-            onChange={(event) => {
-              const value = event.target.value;
-              setSensitivity(value);
-              setOffset(0);
-              load(0, { sensitivity: value });
-            }}
-          >
+          </label>
+          <input
+            className="input"
+            style={{ width: 160 }}
+            placeholder="Exact customer ID"
+            aria-label="Exact customer ID"
+            value={filters.customer}
+            onChange={(event) => setFilter("customer", event.target.value)}
+          />
+          <select className="select" aria-label="Classification" value={filters.sensitivity} onChange={(event) => setFilter("sensitivity", event.target.value)}>
             <option value="">All classifications</option>
-            {["public", "normal", "sensitive", "highly_sensitive"].map(
-              (level) => (
-                <option key={level} value={level}>
-                  {level.replaceAll("_", " ")}
-                </option>
-              ),
-            )}
+            {SENSITIVITY_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {SENSITIVITY[level].label}
+              </option>
+            ))}
           </select>
-          <button className="outline-btn" type="submit">
-            Search
+          <select className="select" aria-label="Category" value={filters.category} onChange={(event) => setFilter("category", event.target.value)}>
+            <option value="">All categories</option>
+            {(categories.data?.categories || []).map((category) => (
+              <option key={category}>{category}</option>
+            ))}
+          </select>
+          <label className="row text-sm muted">
+            <input type="checkbox" checked={filters.unassigned === "true"} onChange={(event) => setFilter("unassigned", event.target.checked ? "true" : "")} />
+            No customer
+          </label>
+          <span className="toolbar-spacer" />
+          <button className="btn btn-secondary btn-sm" onClick={() => setFilter("dir", filters.dir === "asc" ? "" : "asc")}>
+            {filters.dir === "asc" ? <ArrowUpNarrowWide size={15} /> : <ArrowDownWideNarrow size={15} />}
+            {filters.dir === "asc" ? "Oldest first" : "Newest first"}
           </button>
-        </form>
-        {error && <div className="form-error">{error}</div>}
-        <div className="panel-heading">
-          <div>
-            <span className="eyebrow">DATABASE</span>
-            <h3>All transactions</h3>
+        </div>
+        {list.error ? (
+          <div className="card-body">
+            <LoadError error={list.error} onRetry={list.reload} />
           </div>
-          <span className="badge">{total.toLocaleString()} transactions</span>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>RECORD</th>
-                <th>CATEGORY</th>
-                <th>SENSITIVITY</th>
-                <th>ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody>
-              {records.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <strong>{r.record_name}</strong>
-                    <small>#{r.id}</small>
-                  </td>
-                  <td>{r.category}</td>
-                  <td>
-                    <Badge
-                      tone={
-                        r.sensitivity_level.includes("sensitive")
-                          ? "warn"
-                          : "blue"
-                      }
-                    >
-                      {r.sensitivity_level.replaceAll("_", " ")}
-                    </Badge>
-                  </td>
-                  <td>
-                    <button className="row-action" onClick={() => edit(r)}>
-                      <Pencil size={14} /> Edit
-                    </button>
-                    <button
-                      className="row-action danger-link"
-                      onClick={() => remove(r)}
-                    >
-                      <Trash2 size={14} /> Delete
-                    </button>
-                  </td>
+        ) : !list.loading && !records.length ? (
+          <EmptyState icon={Database} title="No records match these filters">
+            Search matches the start of a record name or customer ID.
+          </EmptyState>
+        ) : (
+          <div className="table-wrap">
+            <table className="table table--stack">
+              <thead>
+                <tr>
+                  <th>Record</th>
+                  <th>Customer</th>
+                  <th>Category</th>
+                  <th>Classification</th>
+                  <th>Created</th>
+                  <th className="actions">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {total > pageSize && (
-          <div className="form-actions">
-            <button
-              className="outline-btn"
-              disabled={offset === 0}
-              onClick={() => load(Math.max(0, offset - pageSize))}
-            >
-              Previous
-            </button>
-            <span className="muted">
-              Showing {offset + 1}–{Math.min(offset + records.length, total)} of {total.toLocaleString()}
-            </span>
-            <button
-              className="outline-btn"
-              disabled={offset + records.length >= total}
-              onClick={() => load(offset + pageSize)}
-            >
-              Next
-            </button>
+              </thead>
+              <tbody>
+                {list.loading && !records.length ? (
+                  <SkeletonRows columns={6} />
+                ) : (
+                  records.map((record) => (
+                    <tr key={record.id}>
+                      <td data-label="Record">
+                        <div>
+                          <Link className="table-link mono" to={`/records/${record.id}`}>
+                            {record.record_name}
+                          </Link>
+                          <span className="cell-meta">#{record.id}</span>
+                        </div>
+                      </td>
+                      <td data-label="Customer">
+                        {record.customer_id ? <span className="mono">{record.customer_id}</span> : <span className="subtle">None</span>}
+                      </td>
+                      <td data-label="Category">{record.category}</td>
+                      <td data-label="Classification">
+                        <SensitivityBadge level={record.sensitivity_level} />
+                      </td>
+                      <td data-label="Created">{formatDate(record.created_at)}</td>
+                      <td data-label="" className="actions">
+                        <button className="icon-button" aria-label={`Edit ${record.record_name}`} onClick={() => setDialog({ type: "edit", record })}>
+                          <Pencil size={15} />
+                        </button>
+                        <button className="icon-button" aria-label={`Delete ${record.record_name}`} onClick={() => setDialog({ type: "delete", record })}>
+                          <Trash2 size={15} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         )}
-      </section>
-    </Shell>
+        {list.data && records.length > 0 && (
+          <Pagination
+            page={list.data.page}
+            pageSize={list.data.page_size}
+            total={list.data.total}
+            capped={list.data.total_is_capped}
+            pageRows={records.length}
+            onPage={(page) => setFilter("page", String(page))}
+            onPageSize={(size) => setFilter("page_size", String(size))}
+          />
+        )}
+      </Card>
+
+      {dialog?.type === "edit" && (
+        <RecordEditor record={dialog.record} onClose={() => setDialog(null)} onSaved={done} />
+      )}
+      {dialog?.type === "delete" && (
+        <DeleteRecord record={dialog.record} onClose={() => setDialog(null)} onDeleted={() => done("Record deleted.")} />
+      )}
+    </div>
   );
 }

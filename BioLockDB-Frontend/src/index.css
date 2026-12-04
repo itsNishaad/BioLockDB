@@ -1,2 +1,181 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
-:root{font-family:'DM Sans',sans-serif;color:#e6edf8;background:#080d17;font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;font-optical-sizing:auto;font-weight:400;--bg:#080d17;--panel:#101827;--panel2:#131e30;--border:#202d40;--muted:#8593a8;--blue:#5e9bff;--green:#4ed2a0;--red:#f57682;--font-head:'Manrope',sans-serif}*{box-sizing:border-box}body{margin:0;min-width:360px;min-height:100vh}button,input,select{font:inherit}button{cursor:pointer}a{color:inherit;text-decoration:none}h1,h2,h3,p{margin-top:0}h1,h2,h3{font-family:var(--font-head);color:#f2f6fd;letter-spacing:-.035em}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #5e9bff;outline-offset:2px}::selection{background:#28548b;color:white}
+/* System font stacks: no third-party font requests (privacy, offline use, strict CSP). */
+
+/* ------------------------------------------------------------------
+   Design tokens. Every colour, size and radius in the app comes from here.
+   ------------------------------------------------------------------ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces: deep navy base, slate layers */
+  --bg: #0b1220;
+  --surface-1: #111a2b;
+  --surface-2: #162136;
+  --surface-3: #1c2941;
+  --overlay: rgb(5 9 18 / 72%);
+
+  /* Lines */
+  --border: #22304a;
+  --border-strong: #31425f;
+
+  /* Text */
+  --text: #e8edf5;
+  --text-2: #aab6c9;
+  --text-3: #7d8aa1;
+  --text-inverse: #0b1220;
+
+  /* Action */
+  --primary: #3d7ef0;
+  --primary-hover: #5591f5;
+  --primary-soft: rgb(61 126 240 / 14%);
+  --primary-text: #8ab4ff;
+  --focus: #6ea2ff;
+
+  /* Status (always paired with an icon or label, never colour alone) */
+  --success: #3fb68b;
+  --success-soft: rgb(63 182 139 / 13%);
+  --success-text: #7dd3b0;
+  --warning: #e0a43a;
+  --warning-soft: rgb(224 164 58 / 13%);
+  --warning-text: #f0c470;
+  --serious: #ef8a52;
+  --serious-soft: rgb(239 138 82 / 14%);
+  --serious-text: #f6ad82;
+  --danger: #e5646e;
+  --danger-soft: rgb(229 100 110 / 13%);
+  --danger-text: #f2959c;
+  --neutral-soft: rgb(170 182 201 / 10%);
+
+  /* Chart series (validated for the dark surface, CVD-safe pair) */
+  --series-1: #338ced;
+  --series-2: #e76624;
+
+  /* Typography */
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --fs-xs: 0.75rem;   /* 12px labels, table meta */
+  --fs-sm: 0.8125rem; /* 13px tables, secondary */
+  --fs-md: 0.875rem;  /* 14px body, controls */
+  --fs-lg: 1rem;      /* 16px emphasis */
+  --fs-xl: 1.25rem;   /* 20px section titles */
+  --fs-2xl: 1.5rem;   /* 24px page titles */
+  --fs-3xl: 1.875rem; /* 30px figures */
+  --lh-tight: 1.25;
+  --lh-body: 1.55;
+
+  /* Spacing (4px scale) and shape */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 38%);
+
+  --sidebar-width: 248px;
+  --topbar-height: 64px;
+
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: var(--lh-body);
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  font-size: var(--fs-md);
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  color: var(--text);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+  letter-spacing: -0.01em;
+}
+
+a {
+  color: var(--primary-text);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: rgb(61 126 240 / 40%);
+}
+
+code,
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

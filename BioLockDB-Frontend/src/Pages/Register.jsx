@@ -1,112 +1,120 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
-import Brand from "../components/Brand";
-import Field from "../components/Field";
 import { useAuth } from "../context/AuthContext";
+import { Field, PasswordField, PasswordRules } from "../Components/forms";
+import { Alert } from "../Components/ui";
+import { passwordIsValid } from "../lib/password";
+import AuthLayout from "./AuthLayout";
+
+const USERNAME = /^[A-Za-z0-9._-]{3,40}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export default function Register() {
-  const [form, setForm] = useState({
-    full_name: "",
-    username: "",
-    email: "",
-    password: "",
-    confirm: "",
-  });
+  const { register } = useAuth();
+  const navigate = useNavigate();
+  const [form, setForm] = useState({ full_name: "", username: "", email: "", password: "", confirm: "" });
+  const [touched, setTouched] = useState({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const { register } = useAuth();
-  const nav = useNavigate();
-  const change = (e) => setForm({ ...form, [e.target.name]: e.target.value });
-  async function submit(e) {
-    e.preventDefault();
-    setError("");
-    if (Object.values(form).some((v) => !v.trim()))
-      return setError("Complete every field.");
-    if (form.password.length < 10)
-      return setError("Use a password with at least 10 characters.");
-    if (form.password !== form.confirm)
-      return setError("Passwords do not match.");
+
+  const errors = {
+    full_name: !form.full_name.trim() ? "Enter your full name." : "",
+    username: !USERNAME.test(form.username) ? "Use 3–40 letters, numbers, dots, dashes or underscores." : "",
+    email: !EMAIL.test(form.email.trim()) ? "Enter a valid email address." : "",
+    password: !passwordIsValid(form.password, form.username) ? "The password does not meet every requirement." : "",
+    confirm: form.confirm !== form.password || !form.confirm ? "The passwords do not match." : "",
+  };
+  const show = (field) => (touched[field] ? errors[field] : "");
+  const update = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
+  const blur = (field) => () => setTouched((current) => ({ ...current, [field]: true }));
+
+  async function submit(event) {
+    event.preventDefault();
+    setTouched({ full_name: true, username: true, email: true, password: true, confirm: true });
+    if (Object.values(errors).some(Boolean)) return;
     setBusy(true);
+    setError("");
     try {
       await register({
-        full_name: form.full_name,
-        username: form.username,
-        email: form.email,
+        full_name: form.full_name.trim(),
+        username: form.username.trim(),
+        email: form.email.trim(),
         password: form.password,
       });
-      nav("/login", {
-        state: { message: "Account created. Sign in to continue." },
-      });
-    } catch (err) {
-      setError(err.message);
-    } finally {
+      navigate("/login", { replace: true, state: { created: true, username: form.username.trim() } });
+    } catch (caught) {
+      setError(caught.message);
       setBusy(false);
     }
   }
+
   return (
-    <div className="register-page">
-      <header className="register-header">
-        <Brand />
-        <Link to="/login" className="text-link">
-          <ArrowLeft size={16} /> Back to sign in
-        </Link>
-      </header>
-      <main className="register-card">
-        <span className="eyebrow">CREATE YOUR ACCOUNT</span>
-        <h1>Join BioLockDB</h1>
-        <p className="muted">
-          Your account starts with standard user access. Administrators are
-          provisioned separately.
-        </p>
-        <form onSubmit={submit} className="register-grid">
+    <AuthLayout title="Create account" wide>
+      <h2>Create your account</h2>
+      <p className="page-subtitle">
+        New accounts start with standard access. An administrator assigns which customer accounts you can view.
+      </p>
+      <form className="form" onSubmit={submit} noValidate>
+        <div className="form-grid">
           <Field
             label="Full name"
-            name="full_name"
             value={form.full_name}
-            onChange={change}
+            onChange={update("full_name")}
+            onBlur={blur("full_name")}
+            error={show("full_name")}
             autoComplete="name"
+            maxLength={160}
+            autoFocus
           />
           <Field
             label="Username"
-            name="username"
             value={form.username}
-            onChange={change}
+            onChange={update("username")}
+            onBlur={blur("username")}
+            error={show("username")}
             autoComplete="username"
+            maxLength={40}
+            hint="Letters, numbers, dots, dashes or underscores."
           />
           <Field
-            label="Email address"
-            name="email"
+            className="span-2"
+            label="Work email"
             type="email"
             value={form.email}
-            onChange={change}
+            onChange={update("email")}
+            onBlur={blur("email")}
+            error={show("email")}
             autoComplete="email"
+            maxLength={254}
           />
-          <div />
-          <Field
+          <PasswordField
             label="Password"
-            name="password"
-            type="password"
             value={form.password}
-            onChange={change}
+            onChange={update("password")}
+            onBlur={blur("password")}
+            error={show("password")}
             autoComplete="new-password"
+            maxLength={128}
           />
-          <Field
+          <PasswordField
             label="Confirm password"
-            name="confirm"
-            type="password"
             value={form.confirm}
-            onChange={change}
+            onChange={update("confirm")}
+            onBlur={blur("confirm")}
+            error={show("confirm")}
             autoComplete="new-password"
+            maxLength={128}
           />
-          {error && <div className="form-error span-two">{error}</div>}
-          <button className="primary-btn span-two" disabled={busy}>
-            {busy ? "Creating account…" : "Create account"}
-          </button>
-        </form>
-        <p className="auth-switch">
-          Already registered? <Link to="/login">Sign in</Link>
-        </p>
-      </main>
-    </div>
+        </div>
+        <PasswordRules password={form.password} username={form.username} />
+        {error && <Alert tone="danger">{error}</Alert>}
+        <button className="btn btn-primary btn-block" disabled={busy}>
+          {busy ? "Creating account…" : "Create account"}
+        </button>
+      </form>
+      <p className="auth-switch">
+        Already registered? <Link to="/login">Sign in</Link>
+      </p>
+    </AuthLayout>
   );
 }

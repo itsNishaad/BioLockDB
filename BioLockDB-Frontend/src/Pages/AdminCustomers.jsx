@@ -1,154 +1,212 @@
-import { useEffect, useState } from "react";
-import { Search } from "lucide-react";
-import Shell from "../components/Shell";
-import { api } from "../services/api";
+import { useState } from "react";
+import { ContactRound, Search } from "lucide-react";
+import { useToast } from "../context/ToastContext";
+import { useAsync, useDebounced } from "../hooks/useAsync";
+import { adminApi, usersApi } from "../services/api";
+import { formatDate, formatNumber } from "../lib/format";
+import Modal, { ConfirmDialog } from "../Components/Modal";
+import { Field } from "../Components/forms";
+import { Alert, Card, EmptyState, LoadError, PageHeader, Segmented, SkeletonRows } from "../Components/ui";
 
-export default function AdminCustomers() {
-  const [users, setUsers] = useState([]);
-  const [query, setQuery] = useState("");
-  const [customers, setCustomers] = useState([]);
+function AssignDialog({ customer, users, onClose, onSaved }) {
+  const [userId, setUserId] = useState(customer.user_id ? String(customer.user_id) : "");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState("");
-  const [searched, setSearched] = useState(false);
-
-  useEffect(() => {
-    api
-      .get("/users")
-      .then(({ data }) => setUsers(data.users || []))
-      .catch((e) => setError(e.message));
-  }, []);
-
-  async function searchCustomers(event) {
+  async function submit(event) {
     event.preventDefault();
-    setError("");
-    setNotice("");
-    setSearched(true);
+    if (!userId) return setError("Choose a user.");
+    setBusy(true);
     try {
-      const { data } = await api.get("/admin/customer-accounts", {
-        params: { q: query.trim() },
-      });
-      setCustomers(data.customers || []);
-      if (data.message) setNotice(data.message);
-      else if (!data.customers?.length)
-        setNotice("No matching imported customer IDs were found.");
-    } catch (e) {
-      setError(e.message);
+      await adminApi.assignCustomer(customer.customer_id, Number(userId));
+      onSaved();
+    } catch (caught) {
+      setError(caught.message);
+      setBusy(false);
     }
   }
+  return (
+    <Modal
+      title={customer.user_id ? "Reassign customer" : "Assign customer"}
+      description={`${customer.customer_id} · ${formatNumber(customer.transaction_count)} records. The assigned user can see these records' metadata and request access to protected ones.`}
+      onClose={onClose}
+      busy={busy}
+    >
+      <form className="form" onSubmit={submit}>
+        <Field as="select" label="Standard user" value={userId} onChange={(event) => setUserId(event.target.value)} error={error} autoFocus>
+          <option value="">Choose a user…</option>
+          {users.map((user) => (
+            <option key={user.id} value={user.id} disabled={user.account_status !== "active"}>
+              {user.full_name} (@{user.username}){user.account_status !== "active" ? " — disabled" : ""}
+            </option>
+          ))}
+        </Field>
+        {customer.user_id && <Alert tone="warning">The current owner, {customer.username}, will lose access to these records.</Alert>}
+        <div className="form-actions">
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={busy}>
+            {busy ? "Saving…" : "Save assignment"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
 
-  async function saveAssignment(customer, userId) {
-    setBusy(customer.customer_id);
-    setError("");
-    setNotice("");
+export default function AdminCustomers() {
+  const toast = useToast();
+  const [view, setView] = useState("assigned");
+  const [search, setSearch] = useState("");
+  const [dialog, setDialog] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const q = useDebounced(search.trim(), 300);
+  const list = useAsync(
+    () => (view === "assigned" ? adminApi.customers({ assigned: "true" }) : adminApi.customers({ q })),
+    [view, q],
+  );
+  const users = useAsync(() => usersApi.list({ role: "user", page_size: 200 }), []);
+  const customers = list.data?.customers || [];
+  const refresh = () => list.reload({ quiet: true });
+
+  async function unassign() {
+    setBusy(true);
     try {
-      await api.patch(
-        `/admin/customer-accounts/${encodeURIComponent(customer.customer_id)}`,
-        { user_id: userId || null },
-      );
-      const { data } = await api.get("/admin/customer-accounts", {
-        params: { q: query.trim() },
-      });
-      setCustomers(data.customers || []);
-      setNotice(
-        userId
-          ? `${customer.customer_id} is now assigned to the selected user.`
-          : `${customer.customer_id} is unassigned.`,
-      );
-    } catch (e) {
-      setError(e.message);
+      await adminApi.assignCustomer(dialog.customer.customer_id, null);
+      toast.success(`${dialog.customer.customer_id} unassigned.`);
+      setDialog(null);
+      refresh();
+    } catch (error) {
+      toast.error(error.message);
     } finally {
-      setBusy("");
+      setBusy(false);
     }
   }
 
   return (
-    <Shell admin title="Customer access">
-      <div className="welcome-row">
-        <div>
-          <h2>Customer access assignments</h2>
-          <p className="muted">
-            Assign imported customer IDs to BioLockDB users. Users can access
-            only transactions belonging to their assigned customers.
-          </p>
+    <div className="stack-lg">
+      <PageHeader
+        title="Customer assignments"
+        subtitle="Link each customer account to the standard user who owns it. PostgreSQL row-level security uses these links to decide which records a user can see."
+      />
+      <Card flush>
+        <div className="toolbar">
+          <Segmented
+            label="View"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "assigned", label: "Assigned" },
+              { value: "search", label: "Find a customer" },
+            ]}
+          />
+          {view === "search" && (
+            <label className="search-input">
+              <Search size={16} aria-hidden="true" />
+              <input
+                className="input"
+                type="search"
+                placeholder="Customer ID, e.g. CUST0157"
+                aria-label="Customer ID prefix"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                autoFocus
+              />
+            </label>
+          )}
         </div>
-      </div>
-      <section className="panel">
-        <form className="record-admin-form" onSubmit={searchCustomers}>
-          <label className="field">
-            <span>Search customer ID</span>
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="For example, CUST015796"
-              minLength={3}
-            />
-          </label>
-          <button className="outline-btn" type="submit">
-            <Search size={16} /> Search
-          </button>
-        </form>
-        {error && <div className="form-error">{error}</div>}
-        {notice && <p className="muted">{notice}</p>}
-        {searched && customers.length > 0 && (
+        {list.error ? (
+          <div className="card-body">
+            <LoadError error={list.error} onRetry={list.reload} />
+          </div>
+        ) : !list.loading && !customers.length ? (
+          <EmptyState icon={ContactRound} title={view === "assigned" ? "No customers assigned yet" : list.data?.message || "No matching customers"}>
+            {view === "assigned" ? "Use Find a customer to link a customer account to a user." : list.data?.message ? "" : "Customer IDs are matched from the start."}
+          </EmptyState>
+        ) : (
           <div className="table-wrap">
-            <table>
+            <table className="table table--stack">
               <thead>
                 <tr>
-                  <th>CUSTOMER ID</th>
-                  <th>TRANSACTIONS</th>
-                  <th>ASSIGNED USER</th>
-                  <th>ACTION</th>
+                  <th>Customer</th>
+                  <th className="num">Records</th>
+                  <th>Assigned to</th>
+                  <th>Since</th>
+                  <th className="actions">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {customers.map((customer) => (
-                  <CustomerRow
-                    key={`${customer.customer_id}:${customer.user_id || ""}`}
-                    customer={customer}
-                    users={users}
-                    busy={busy === customer.customer_id}
-                    onSave={saveAssignment}
-                  />
-                ))}
+                {list.loading && !customers.length ? (
+                  <SkeletonRows columns={5} />
+                ) : (
+                  customers.map((customer) => (
+                    <tr key={customer.customer_id}>
+                      <td data-label="Customer">
+                        <span className="mono cell-primary">{customer.customer_id}</span>
+                      </td>
+                      <td data-label="Records" className="num">
+                        {formatNumber(customer.transaction_count)}
+                      </td>
+                      <td data-label="Assigned to">
+                        {customer.user_id ? (
+                          <div>
+                            <span className="cell-primary">{customer.full_name}</span>
+                            <span className="cell-meta">@{customer.username}</span>
+                          </div>
+                        ) : (
+                          <span className="subtle">Unassigned</span>
+                        )}
+                      </td>
+                      <td data-label="Since">{customer.assigned_at ? formatDate(customer.assigned_at) : "—"}</td>
+                      <td data-label="" className="actions">
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          disabled={!users.data}
+                          onClick={() => setDialog({ type: "assign", customer })}
+                        >
+                          {customer.user_id ? "Reassign" : "Assign"}
+                        </button>
+                        {customer.user_id && (
+                          <button className="btn btn-ghost btn-sm" onClick={() => setDialog({ type: "unassign", customer })}>
+                            Unassign
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
         )}
-      </section>
-    </Shell>
-  );
-}
+      </Card>
+      {users.error && <LoadError error={users.error} onRetry={users.reload} />}
 
-function CustomerRow({ customer, users, busy, onSave }) {
-  const [userId, setUserId] = useState(customer.user_id?.toString() || "");
-  return (
-    <tr>
-      <td>{customer.customer_id}</td>
-      <td>{Number(customer.transaction_count).toLocaleString()}</td>
-      <td>
-        <select
-          className="table-select"
-          value={userId}
-          onChange={(event) => setUserId(event.target.value)}
-        >
-          <option value="">Unassigned</option>
-          {users.map((user) => (
-            <option key={user.id} value={user.id}>
-              {user.full_name} ({user.username})
-            </option>
-          ))}
-        </select>
-      </td>
-      <td>
-        <button
-          className="outline-btn"
-          disabled={busy}
-          onClick={() => onSave(customer, userId)}
-        >
-          {busy ? "Saving…" : "Save"}
-        </button>
-      </td>
-    </tr>
+      {dialog?.type === "assign" && (
+        <AssignDialog
+          customer={dialog.customer}
+          users={users.data?.users || []}
+          onClose={() => setDialog(null)}
+          onSaved={() => {
+            toast.success(`${dialog.customer.customer_id} assigned.`);
+            setDialog(null);
+            refresh();
+          }}
+        />
+      )}
+      {dialog?.type === "unassign" && (
+        <ConfirmDialog
+          title={`Unassign ${dialog.customer.customer_id}?`}
+          description={`${dialog.customer.username} will no longer see this customer's records. Their approved requests for these records stop working.`}
+          confirmLabel="Unassign"
+          tone="danger"
+          busy={busy}
+          onConfirm={unassign}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </div>
   );
 }

@@ -1,127 +1,117 @@
-import { useEffect, useState } from "react";
-import {
-  Activity,
-  Database,
-  Fingerprint,
-  LockKeyhole,
-  ShieldAlert,
-  Users,
-} from "lucide-react";
-import { Route, Routes } from "react-router-dom";
-import Shell from "../components/Shell";
-import Badge from "../components/Badge";
-import { api } from "../services/api";
-import AdminUsers from "./AdminUsers";
-import AdminRecords from "./AdminRecords";
-import AdminRequests from "./AdminRequests";
-import AdminAudit from "./AdminAudit";
-import AdminCustomers from "./AdminCustomers";
+import { Link } from "react-router-dom";
+import { ArrowRight, CircleSlash, Database, FileClock, Users } from "lucide-react";
+import { useAsync } from "../hooks/useAsync";
+import { adminApi } from "../services/api";
+import { formatNumber } from "../lib/format";
+import { SENSITIVITY, SENSITIVITY_LEVELS } from "../lib/labels";
+import AuditTable from "../Components/AuditTable";
+import { ActivityChart, BarList } from "../Components/Charts";
+import { Card, KeyValue, LoadError, Loading, PageHeader, StatCard } from "../Components/ui";
 
-function Overview() {
-  const [stats, setStats] = useState(null);
-  const [logs, setLogs] = useState([]);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    Promise.all([api.get("/audit/statistics"), api.get("/audit/logs")])
-      .then(([s, l]) => {
-        setStats(s.data);
-        setLogs(l.data.logs || []);
-      })
-      .catch((e) => setError(e.message));
-  }, []);
-  const cards = [
-    ["Total users", stats?.users, Users],
-    ["Transactions", stats?.records, Database],
-    ["Sensitive transactions", stats?.sensitive, LockKeyhole],
-    ["Access granted", stats?.granted, Activity],
-    ["Access denied", stats?.denied, ShieldAlert],
-    ["Failed WebAuthn", stats?.failed_webauthn, Fingerprint],
-  ];
-  return (
-    <Shell admin title="Security overview">
-      <div className="welcome-row">
-        <div>
-          <h2>Security overview</h2>
-          <p className="muted">
-            Review identity, data access and security decisions.
-          </p>
-        </div>
-      </div>
-      {error && <div className="form-error">{error}</div>}
-      <div className="stats-grid">
-        {cards.map(([name, value, Icon]) => (
-          <div className="stat-card" key={name}>
-            <div className="stat-top">
-              <span>{name}</span>
-              <Icon size={18} />
-            </div>
-            <strong>{value ?? "—"}</strong>
-            <small>Live database statistics</small>
-          </div>
-        ))}
-      </div>
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <span className="eyebrow">SYSTEM-WIDE AUDIT</span>
-            <h3>Recent security events</h3>
-          </div>
-        </div>
-        <AuditRows rows={logs.slice(0, 8)} />
-        {!logs.length && !error && (
-          <p className="empty-state">No security events recorded yet.</p>
-        )}
-      </section>
-    </Shell>
-  );
-}
-export function AuditRows({ rows }) {
-  return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>USER</th>
-            <th>RECORD</th>
-            <th>ACTION</th>
-            <th>VERIFICATION</th>
-            <th>DECISION</th>
-            <th>TIME</th>
-            <th>DETAIL</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((x) => (
-            <tr key={x.log_id || x.id}>
-              <td>{x.username || x.user_id || "Unknown"}</td>
-              <td>{x.record_id ? `#${x.record_id}` : "—"}</td>
-              <td>{x.action?.replaceAll("_", " ")}</td>
-              <td>{x.verification_status}</td>
-              <td>
-                <Badge tone={x.access_decision === "granted" ? "good" : "warn"}>
-                  {x.access_decision}
-                </Badge>
-              </td>
-              <td>{new Date(x.created_at).toLocaleString()}</td>
-              <td>{x.rejection_reason || "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
 export default function Admin() {
+  const { data, error, loading, reload } = useAsync(() => adminApi.overview(), []);
+  const header = (
+    <PageHeader
+      title="Overview"
+      subtitle="Accounts, records, requests and audited access across BioLockDB."
+      actions={
+        <button className="btn btn-secondary" onClick={() => reload({ quiet: true })} disabled={loading}>
+          Refresh
+        </button>
+      }
+    />
+  );
+  if (loading && !data) return (<>{header}<Loading label="Loading overview…" /></>);
+  if (error && !data) return (<>{header}<LoadError error={error} onRetry={reload} /></>);
+
+  const { users, records, requests, events, activity, recent } = data;
+  const recordTotal = SENSITIVITY_LEVELS.reduce((sum, level) => sum + (records[level] || 0), 0);
+  const protectedTotal = (records.sensitive || 0) + (records.highly_sensitive || 0);
+  const activityTotals = activity.reduce(
+    (sum, day) => ({ granted: sum.granted + day.granted, denied: sum.denied + day.denied }),
+    { granted: 0, denied: 0 },
+  );
+
   return (
-    <Routes>
-      <Route index element={<Overview />} />
-      <Route path="users" element={<AdminUsers />} />
-      <Route path="customers" element={<AdminCustomers />} />
-      <Route path="records" element={<AdminRecords />} />
-      <Route path="requests" element={<AdminRequests />} />
-      <Route path="audit" element={<AdminAudit />} />
-      <Route path="security" element={<AdminAudit security />} />
-      <Route path="*" element={<Overview />} />
-    </Routes>
+    <div className="stack-lg">
+      {header}
+      <div className="grid grid-4">
+        <StatCard
+          icon={Users}
+          label="User accounts"
+          value={users.total}
+          meta={`${formatNumber(users.active)} active · ${formatNumber(users.disabled)} disabled · ${formatNumber(users.admins)} admin`}
+        />
+        <StatCard
+          icon={Database}
+          label="Records"
+          value={recordTotal}
+          meta={`${formatNumber(protectedTotal)} protected (${recordTotal ? (Math.floor((protectedTotal / recordTotal) * 1000) / 10).toFixed(1) : 0}%)`}
+        />
+        <StatCard
+          icon={FileClock}
+          label="Requests awaiting review"
+          value={requests.pending || 0}
+          meta={
+            <Link to="/admin/requests">
+              Review requests <ArrowRight size={12} />
+            </Link>
+          }
+        />
+        <StatCard
+          icon={CircleSlash}
+          label="Denied record access, 24 h"
+          value={events.denied_access_24h}
+          meta={`${formatNumber(events.denied_access_7d)} in the last 7 days`}
+        />
+      </div>
+
+      <div className="grid grid-main-side">
+        <Card
+          title="Access decisions"
+          subtitle={`All audited events, last 14 days · ${formatNumber(activityTotals.granted)} granted, ${formatNumber(activityTotals.denied)} denied`}
+        >
+          <ActivityChart data={activity} />
+        </Card>
+        <Card title="Records by classification" subtitle={`${formatNumber(recordTotal)} records`}>
+          <BarList
+            total={recordTotal}
+            items={SENSITIVITY_LEVELS.map((level) => ({ label: SENSITIVITY[level].label, value: records[level] || 0 }))}
+          />
+        </Card>
+      </div>
+
+      <div className="grid grid-main-side">
+        <Card
+          title="Recent events"
+          flush
+          actions={
+            <Link className="btn btn-ghost btn-sm" to="/admin/audit">
+              Audit log <ArrowRight size={14} />
+            </Link>
+          }
+        >
+          <AuditTable logs={recent} compact empty="No events recorded yet." />
+        </Card>
+        <Card
+          title="Security, last 7 days"
+          actions={
+            <Link className="btn btn-ghost btn-sm" to="/admin/security">
+              Details <ArrowRight size={14} />
+            </Link>
+          }
+        >
+          <KeyValue
+            items={[
+              ["Verified protected reads", formatNumber(events.verified_reads_7d)],
+              ["Failed device verifications", formatNumber(events.failed_verifications_7d)],
+              ["Failed sign-ins (24 h)", formatNumber(events.failed_logins_24h)],
+              ["Users signed in (30 days)", formatNumber(users.signed_in_30d)],
+              ["Approved requests in effect", formatNumber(requests.approved || 0)],
+            ]}
+          />
+        </Card>
+      </div>
+    </div>
   );
 }

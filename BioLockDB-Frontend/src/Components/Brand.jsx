@@ -1,13 +1,11 @@
-import logo from "../assets/BioLockDB Biometric Logo.png";
+import logo from "../assets/biolockdb-logo.png";
+import mark from "../assets/biolockdb-mark.png";
 
-export default function Brand({ compact = false }) {
+/** The BioLockDB logo (cleaned and resized from the repository's original logo asset). */
+export default function Brand({ size = "md", markOnly = false }) {
   return (
-    <div className={`brand${compact ? " brand-compact" : ""}`}>
-      <img
-        className="brand-logo"
-        src={logo}
-        alt="BioLockDB — Biometric-Gated Row-Level Access"
-      />
-    </div>
+    <span className={`brand${size !== "md" ? ` brand--${size}` : ""}`}>
+      <img src={markOnly ? mark : logo} alt="BioLockDB" />
+    </span>
   );
 }

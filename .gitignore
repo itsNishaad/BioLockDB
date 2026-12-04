@@ -14,6 +14,17 @@ build/
 !.env.example
 !**/.env.example
 
+# Local credentials and notes (never commit; rotate anything that was ever committed).
+/Logins.txt
+/Logs.txt
+*.credentials
+
+# Database backups and dumps (contain all data and password hashes).
+*.dump
+*.backup
+*.pgdump
+*.bak
+
 # Optional local banking dataset (download separately; do not commit the CSV).
 /indian_banking_transactions.csv
 
@@ -23,7 +34,17 @@ build/
 
 # Logs
 *.log
+logs/
 npm-debug.log*
+
+# Temporary files and tool caches
+tmp/
+temp/
+*.tmp
+*.temp
+*.swp
+coverage/
+.eslintcache
 
 # IDE and OS
 .vscode/

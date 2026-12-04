@@ -1,391 +1,233 @@
-import { useEffect, useState } from "react";
-import { Routes, Route, useNavigate, useParams } from "react-router-dom";
-import { startAuthentication } from "@simplewebauthn/browser";
-import { Search, LockKeyhole, ArrowUpRight, Fingerprint } from "lucide-react";
-import Shell from "../components/Shell";
-import Badge from "../components/Badge";
-import { useAuth } from "../context/AuthContext";
-import { api } from "../services/api";
+import { useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Database, Search, SearchX } from "lucide-react";
+import { useAsync, useDebounced } from "../hooks/useAsync";
+import { recordsApi } from "../services/api";
+import { formatDate } from "../lib/format";
+import { ACCESS_STATE, SENSITIVITY, SENSITIVITY_LEVELS } from "../lib/labels";
+import RequestAccessDialog from "./RequestAccessDialog";
+import {
+  AccessStateBadge,
+  Card,
+  EmptyState,
+  LoadError,
+  PageHeader,
+  Pagination,
+  SensitivityBadge,
+  SkeletonRows,
+} from "../Components/ui";
 
-function Explorer() {
-  const [records, setRecords] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [query, setQuery] = useState("");
-  const [sensitivity, setSensitivity] = useState("All levels");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [selected, setSelected] = useState(null);
-  const [reason, setReason] = useState("");
-  const [requestMessage, setRequestMessage] = useState("");
-  const [requestBusy, setRequestBusy] = useState(false);
+const PAGE_SIZE_KEY = "biolock-page-size";
+
+/** Record explorer for standard users: metadata only; payloads open on the detail page. */
+export default function Records() {
   const navigate = useNavigate();
-  const { user } = useAuth();
-  useEffect(() => {
-    let active = true;
-    const timer = setTimeout(async () => {
-      setLoading(true);
-      setError("");
-      try {
-        const { data } = await api.get("/records", {
-          params: {
-            q: query,
-            sensitivity: sensitivity === "All levels" ? "" : sensitivity,
-            domain: "banking",
-            limit: 100,
-            offset: 0,
-          },
-        });
-        if (active) {
-          setRecords(data.records || []);
-          setTotal(data.total || 0);
-        }
-      } catch (e) {
-        if (active) setError(e.message);
-      } finally {
-        if (active) setLoading(false);
-      }
-    }, 250);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [query, sensitivity]);
-  async function loadMore() {
-    setLoadingMore(true);
-    setError("");
-    try {
-      const { data } = await api.get("/records", {
-        params: {
-          q: query,
-          sensitivity: sensitivity === "All levels" ? "" : sensitivity,
-          domain: "banking",
-          limit: 100,
-          offset: records.length,
-        },
-      });
-      setRecords((current) => [...current, ...(data.records || [])]);
-      setTotal(data.total || 0);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoadingMore(false);
-    }
-  }
-  async function submitRequest(event) {
-    event.preventDefault();
-    if (!selected || !reason.trim()) return;
-    setRequestBusy(true);
-    setRequestMessage("");
-    try {
-      await api.post("/access/request", {
-        record_id: selected.id,
-        request_reason: reason.trim(),
-      });
-      setRequestMessage(
-        "Request submitted. Track its status under Access requests.",
-      );
-      setReason("");
-      setSelected(null);
-    } catch (e) {
-      setRequestMessage(e.message);
-    } finally {
-      setRequestBusy(false);
-    }
-  }
+  const [params, setParams] = useSearchParams();
+  const [requesting, setRequesting] = useState(null);
+  // The search text lives in the URL so the top-bar search, reloads and back/forward agree.
+  const search = params.get("q") || "";
+  const q = useDebounced(search.trim(), 350);
+  const filters = {
+    sensitivity: params.get("sensitivity") || "",
+    category: params.get("category") || "",
+    state: params.get("state") || "",
+    dir: params.get("dir") === "asc" ? "asc" : "desc",
+    page: Number(params.get("page")) || 1,
+    page_size: Number(params.get("page_size")) || Number(localStorage.getItem(PAGE_SIZE_KEY)) || 25,
+  };
+
+  const setFilter = (key, value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (key !== "page") next.delete("page");
+    setParams(next, { replace: true });
+  };
+
+  const categories = useAsync(() => recordsApi.categories(), []);
+  const list = useAsync(
+    () => recordsApi.list({ ...filters, q: q || undefined }),
+    [q, filters.sensitivity, filters.category, filters.state, filters.dir, filters.page, filters.page_size],
+  );
+  const records = list.data?.records || [];
+  const filtered = Boolean(q || filters.sensitivity || filters.category || filters.state);
+
   return (
-    <Shell title="Transaction explorer">
-      <div className="welcome-row">
-        <div>
-          <h2>Explore transactions</h2>
-          <p className="muted">
-            Listings show metadata only. The backend and database authorize
-            every content request.
-          </p>
-        </div>
-      </div>
-      <section className="panel">
-        <div className="filter-row">
-          <div className="search-box">
-            <Search size={16} />
+    <div className="stack-lg">
+      <PageHeader
+        title="Record explorer"
+        subtitle="Banking records for the customer accounts assigned to you. Lists show metadata only; open a record to see its contents."
+      />
+
+      <Card flush>
+        <div className="toolbar">
+          <label className="search-input">
+            <Search size={16} aria-hidden="true" />
             <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by name or category"
+              className="input"
+              type="search"
+              placeholder="Record name or customer ID (starts with)"
+              aria-label="Search by record name or customer ID prefix"
+              value={search}
+              onChange={(event) => setFilter("q", event.target.value)}
             />
-          </div>
+          </label>
           <select
-            value={sensitivity}
-            onChange={(e) => setSensitivity(e.target.value)}
+            className="select"
+            aria-label="Classification"
+            value={filters.sensitivity}
+            onChange={(event) => setFilter("sensitivity", event.target.value)}
           >
-            <option>All levels</option>
-            {["public", "normal", "sensitive", "highly_sensitive"].map((x) => (
-              <option key={x} value={x}>
-                {x.replace("_", " ")}
+            <option value="">All classifications</option>
+            {SENSITIVITY_LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {SENSITIVITY[level].label}
               </option>
             ))}
           </select>
-        </div>
-        {error && (
-          <p className="muted">
-            {error} Connect the backend to load live records.
-          </p>
-        )}
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>TRANSACTION</th>
-                <th>CATEGORY</th>
-                <th>SENSITIVITY</th>
-                <th>ACCESS</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {records.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <strong>{r.record_name}</strong>
-                    <small>Database row #{r.id}</small>
-                  </td>
-                  <td>{r.category}</td>
-                  <td>
-                    <Badge
-                      tone={
-                        String(r.sensitivity_level).includes("sensitive")
-                          ? "warn"
-                          : "blue"
-                      }
-                    >
-                      {r.sensitivity_level?.replace("_", " ")}
-                    </Badge>
-                  </td>
-                  <td>
-                    <span className="muted">
-                      {["sensitive", "highly_sensitive"].includes(
-                        r.sensitivity_level,
-                      )
-                        ? user?.role === "admin"
-                          ? "Administrator access"
-                          : r.request_status === "approved"
-                            ? "Approved · step-up required"
-                            : r.request_status === "pending"
-                              ? "Pending admin approval"
-                              : r.request_status === "rejected"
-                                ? "Request rejected"
-                                : "Approval required"
-                        : "Policy checked by server"}
-                    </span>
-                  </td>
-                  <td>
-                    <div className="row-actions">
-                      {user?.role === "admin" ||
-                      !["sensitive", "highly_sensitive"].includes(
-                        r.sensitivity_level,
-                      ) ||
-                      r.request_status === "approved" ? (
-                        <button
-                          className="row-action"
-                          onClick={() => navigate(`/records/${r.id}`)}
-                        >
-                          Open <ArrowUpRight size={14} />
-                        </button>
-                      ) : r.request_status === "pending" ? (
-                        <span className="muted">Pending</span>
-                      ) : (
-                        <button
-                          className="row-action"
-                          onClick={() => {
-                            setSelected(r);
-                            setRequestMessage("");
-                          }}
-                        >
-                          {r.request_status === "rejected"
-                            ? "Request again"
-                            : "Request access"}
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {!records.length && !loading && !error && (
-          <p className="muted empty-state">
-            No transactions match those filters.
-          </p>
-        )}
-        <div className="table-note">
-          Showing {records.length.toLocaleString()} of {total.toLocaleString()} transactions
-          {loading && " · Loading…"}
-        </div>
-        {records.length < total && !loading && (
+          <select
+            className="select"
+            aria-label="Category"
+            value={filters.category}
+            onChange={(event) => setFilter("category", event.target.value)}
+          >
+            <option value="">All categories</option>
+            {(categories.data?.categories || []).map((category) => (
+              <option key={category}>{category}</option>
+            ))}
+          </select>
+          <select
+            className="select"
+            aria-label="Access state"
+            value={filters.state}
+            onChange={(event) => setFilter("state", event.target.value)}
+          >
+            <option value="">Any access state</option>
+            {Object.entries(ACCESS_STATE).map(([value, item]) => (
+              <option key={value} value={value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+          <span className="toolbar-spacer" />
           <button
-            className="outline-btn"
-            onClick={loadMore}
-            disabled={loadingMore}
+            className="btn btn-secondary btn-sm"
+            onClick={() => setFilter("dir", filters.dir === "asc" ? "" : "asc")}
+            aria-label={filters.dir === "asc" ? "Sorted oldest first; switch to newest first" : "Sorted newest first; switch to oldest first"}
           >
-            {loadingMore ? "Loading…" : "Load more transactions"}
+            {filters.dir === "asc" ? <ArrowUpNarrowWide size={15} /> : <ArrowDownWideNarrow size={15} />}
+            {filters.dir === "asc" ? "Oldest first" : "Newest first"}
           </button>
-        )}
-        {selected && (
-          <form className="request-form" onSubmit={submitRequest}>
-            <div>
-              <span className="eyebrow">ACCESS REQUEST</span>
-              <h3>{selected.record_name}</h3>
-            </div>
-            <label className="field">
-              <span>Reason for access</span>
-              <textarea
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                required
-                maxLength={2000}
-                rows={3}
-                placeholder="Explain why you need this transaction"
-              />
-            </label>
-            <div className="form-actions">
-              <button className="primary-btn" disabled={requestBusy}>
-                {requestBusy ? "Submitting…" : "Submit request"}
-              </button>
-              <button
-                type="button"
-                className="outline-btn"
-                onClick={() => setSelected(null)}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-        {requestMessage && (
-          <p
-            className={
-              requestMessage.includes("submitted")
-                ? "success-note"
-                : "form-error"
-            }
-          >
-            {requestMessage}
-          </p>
-        )}
-        <div className="table-note">
-          <LockKeyhole size={14} /> Sensitive transaction details are only returned
-          after fresh device verification.
         </div>
-      </section>
-    </Shell>
-  );
-}
-function RecordAccess() {
-  const { id } = useParams();
-  const [record, setRecord] = useState(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [needsVerify, setNeedsVerify] = useState(false);
-  const [needsApproval, setNeedsApproval] = useState(false);
-  const navigate = useNavigate();
-  useEffect(() => {
-    api
-      .get(`/records/${id}`)
-      .then((r) => setRecord(r.data.record))
-      .catch((e) => {
-        if (e.response?.status === 403) setNeedsApproval(true);
-        else if (e.response?.status === 404) setNeedsVerify(true);
-        else setError(e.message);
-      });
-  }, [id]);
-  async function readSensitive() {
-    setBusy(true);
-    setError("");
-    try {
-      const { data: options } = await api.post(
-        "/webauthn/authenticate/options",
-        { record_id: id },
-      );
-      const response = await startAuthentication({ optionsJSON: options });
-      const { data: verified } = await api.post(
-        "/webauthn/authenticate/verify",
-        { ...response, record_id: id },
-      );
-      const result = await api.post(
-        `/records/${id}/access`,
-        {},
-        { headers: { "x-biometric-authorization": verified.authorization } },
-      );
-      setRecord(result.data.record);
-      setNeedsVerify(false);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Shell title="Transaction access">
-      <section className="panel security-settings">
-        <div className="security-symbol large">
-          {needsVerify ? <Fingerprint size={34} /> : <LockKeyhole size={30} />}
-        </div>
-        <span className="eyebrow">PROTECTED TRANSACTION</span>
-        {record ? (
-          <>
-            <h2>{record.record_name}</h2>
-            <p className="muted">
-              Category: {record.category} · Classification:{" "}
-              {record.sensitivity_level}
-            </p>
-            <pre className="record-data">
-              {JSON.stringify(record.record_data, null, 2)}
-            </pre>
-            <p className="security-foot">
-              Transaction details returned after the protected database check.
-            </p>
-          </>
+
+        {list.error ? (
+          <div className="card-body">
+            <LoadError error={list.error} onRetry={list.reload} />
+          </div>
+        ) : !list.loading && !records.length ? (
+          filtered ? (
+            <EmptyState
+              icon={SearchX}
+              title="No records match these filters"
+              action={
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setParams({}, { replace: true })}
+                >
+                  Clear filters
+                </button>
+              }
+            >
+              Search matches the start of a record name (for example TXN0001) or a customer ID.
+            </EmptyState>
+          ) : (
+            <EmptyState icon={Database} title="No records in your scope">
+              An administrator has not assigned any customer accounts to you yet.
+            </EmptyState>
+          )
         ) : (
-          <>
-            <h2>
-              {needsApproval
-                ? "Administrator approval required"
-                : needsVerify
-                ? "Fresh device verification required"
-                : "Loading record details"}
-            </h2>
-            <p className="muted">
-              {needsApproval
-                ? "Submit an access request from the transaction explorer. An administrator must approve it before you can verify and open this transaction."
-                : "Sensitive content remains hidden until the server verifies your authenticator and PostgreSQL authorizes a one-time read. Your device may use a fingerprint, face, PIN, or another supported local method."}
-            </p>
-            {needsVerify && (
-              <button
-                className="primary-btn"
-                onClick={readSensitive}
-                disabled={busy}
-              >
-                {busy
-                  ? "Waiting for your authenticator…"
-                  : "Verify and open record"}
-              </button>
-            )}
-          </>
+          <div className="table-wrap" aria-busy={list.loading}>
+            <table className="table table--stack">
+              <thead>
+                <tr>
+                  <th>Record</th>
+                  <th>Customer</th>
+                  <th>Category</th>
+                  <th>Classification</th>
+                  <th>Access</th>
+                  <th>Created</th>
+                  <th className="actions">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {list.loading && !records.length ? (
+                  <SkeletonRows columns={7} />
+                ) : (
+                  records.map((record) => (
+                    <tr key={record.id}>
+                      <td data-label="Record">
+                        <Link className="table-link mono" to={`/records/${record.id}`}>
+                          {record.record_name}
+                        </Link>
+                      </td>
+                      <td data-label="Customer">
+                        <span className="mono">{record.customer_id || "—"}</span>
+                      </td>
+                      <td data-label="Category">{record.category}</td>
+                      <td data-label="Classification">
+                        <SensitivityBadge level={record.sensitivity_level} />
+                      </td>
+                      <td data-label="Access">
+                        <AccessStateBadge state={record.access.state} />
+                      </td>
+                      <td data-label="Created">{formatDate(record.created_at)}</td>
+                      <td data-label="" className="actions">
+                        {record.access.state === "approval_required" ? (
+                          <button className="btn btn-secondary btn-sm" onClick={() => setRequesting(record)}>
+                            Request access
+                          </button>
+                        ) : (
+                          <button className="btn btn-ghost btn-sm" onClick={() => navigate(`/records/${record.id}`)}>
+                            {record.access.state === "verification_required" ? "Verify & open" : record.access.state === "pending" ? "View" : "Open"}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         )}
-        {error && <div className="form-error">{error}</div>}
-        <button className="outline-btn" onClick={() => navigate("/records")}>
-          Back to transactions
-        </button>
-      </section>
-    </Shell>
-  );
-}
-export default function Records() {
-  return (
-    <Routes>
-      <Route index element={<Explorer />} />
-      <Route path=":id" element={<RecordAccess />} />
-    </Routes>
+
+        {list.data && records.length > 0 && (
+          <Pagination
+            page={list.data.page}
+            pageSize={list.data.page_size}
+            total={list.data.total}
+            capped={list.data.total_is_capped}
+            pageRows={records.length}
+            onPage={(page) => setFilter("page", String(page))}
+            onPageSize={(size) => {
+              localStorage.setItem(PAGE_SIZE_KEY, String(size));
+              setFilter("page_size", String(size));
+            }}
+          />
+        )}
+      </Card>
+
+      {requesting && (
+        <RequestAccessDialog
+          record={requesting}
+          onClose={() => setRequesting(null)}
+          onSubmitted={() => {
+            setRequesting(null);
+            list.reload({ quiet: true });
+          }}
+        />
+      )}
+    </div>
   );
 }
