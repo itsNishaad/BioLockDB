@@ -4,13 +4,21 @@ import { useToast } from "../context/ToastContext";
 import { formatDateTime } from "../lib/format";
 import { ROLE_LABEL } from "../lib/labels";
 import { Field } from "../Components/forms";
-import { Card, KeyValue, PageHeader } from "../Components/ui";
+import { Card, KeyValue, PageHeader, Segmented } from "../Components/ui";
+import { useTheme } from "../hooks/useTheme";
+
+const THEME_OPTIONS = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+];
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function Profile() {
   const { user, updateProfile } = useAuth();
   const toast = useToast();
+  const { preference, theme, setPreference } = useTheme();
   const [form, setForm] = useState({ full_name: user.full_name, email: user.email });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -71,17 +79,29 @@ export default function Profile() {
             </div>
           </form>
         </Card>
-        <Card title="Account">
-          <KeyValue
-            items={[
-              ["Username", <span className="mono">@{user.username}</span>],
-              ["Role", ROLE_LABEL[user.role]],
-              ["Status", user.account_status === "active" ? "Active" : "Disabled"],
-              ["Member since", formatDateTime(user.created_at)],
-              ["Last sign-in", formatDateTime(user.last_login_at)],
-            ]}
-          />
-        </Card>
+        <div className="stack-lg">
+          <Card title="Account">
+            <KeyValue
+              items={[
+                ["Username", <span className="mono">@{user.username}</span>],
+                ["Role", ROLE_LABEL[user.role]],
+                ["Status", user.account_status === "active" ? "Active" : "Disabled"],
+                ["Member since", formatDateTime(user.created_at)],
+                ["Last sign-in", formatDateTime(user.last_login_at)],
+              ]}
+            />
+          </Card>
+          <Card title="Appearance" subtitle="Saved in this browser.">
+            <div className="stack">
+              <Segmented label="Colour theme" options={THEME_OPTIONS} value={preference} onChange={setPreference} />
+              <p className="muted">
+                {preference === "system"
+                  ? `Following your device setting (currently ${theme}).`
+                  : `Always ${theme}, whatever your device setting.`}
+              </p>
+            </div>
+          </Card>
+        </div>
       </div>
     </div>
   );

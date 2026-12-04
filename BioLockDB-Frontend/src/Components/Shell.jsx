@@ -8,6 +8,7 @@ import { formatRelative } from "../lib/format";
 import { REQUEST_STATUS } from "../lib/labels";
 import ErrorBoundary from "./ErrorBoundary";
 import Sidebar from "./Sidebar";
+import ThemeToggle from "./ThemeToggle";
 import { SensitivityBadge } from "./ui";
 
 /** Closes a popover on outside click or Escape. */
@@ -259,6 +260,7 @@ export default function Shell() {
           </div>
           <div className="topbar-actions">
             <RecordSearch searchBase={isAdmin ? "/admin/records" : "/records"} />
+            <ThemeToggle />
             <Notifications isAdmin={isAdmin} pendingCount={pending} />
           </div>
         </header>

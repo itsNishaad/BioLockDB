@@ -48,6 +48,16 @@
   width: 260px;
 }
 
+/* One logo per theme: the light variant has dark lettering. */
+.brand .brand-on-light,
+:root[data-theme="light"] .brand .brand-on-dark {
+  display: none;
+}
+
+:root[data-theme="light"] .brand .brand-on-light {
+  display: block;
+}
+
 .nav-label {
   margin: var(--space-4) var(--space-3) var(--space-2);
   color: var(--text-3);
@@ -161,7 +171,7 @@
   gap: var(--space-4);
   height: var(--topbar-height);
   padding: 0 var(--space-8);
-  background: rgb(11 18 32 / 92%);
+  background: var(--topbar-bg);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(8px);
 }
@@ -395,7 +405,7 @@
 
 .btn-primary {
   background: var(--primary);
-  color: #fff;
+  color: var(--on-primary);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -424,7 +434,7 @@
 
 .btn-danger {
   background: transparent;
-  border-color: rgb(229 100 110 / 45%);
+  border-color: var(--danger-outline);
   color: var(--danger-text);
 }
 
@@ -433,12 +443,12 @@
 }
 
 .btn-danger-solid {
-  background: #c94953;
-  color: #fff;
+  background: var(--danger-solid);
+  color: var(--on-primary);
 }
 
 .btn-danger-solid:hover:not(:disabled) {
-  background: #d65560;
+  background: var(--danger-solid-hover);
 }
 
 .btn-sm {
@@ -709,7 +719,7 @@
 }
 
 .alert--success {
-  border-color: rgb(63 182 139 / 35%);
+  border-color: var(--success-border);
   background: var(--success-soft);
 }
 
@@ -718,7 +728,7 @@
 }
 
 .alert--warning {
-  border-color: rgb(224 164 58 / 35%);
+  border-color: var(--warning-border);
   background: var(--warning-soft);
 }
 
@@ -727,7 +737,7 @@
 }
 
 .alert--danger {
-  border-color: rgb(229 100 110 / 40%);
+  border-color: var(--danger-border);
   background: var(--danger-soft);
 }
 
@@ -771,7 +781,7 @@
 }
 
 .table tbody tr:hover td {
-  background: rgb(22 33 54 / 60%);
+  background: var(--row-hover);
 }
 
 .table tr.is-selected td {
@@ -1250,7 +1260,8 @@
 }
 
 .segmented button[aria-pressed="true"] {
-  background: var(--surface-3);
+  background: var(--segment-on);
+  box-shadow: var(--segment-shadow);
   color: var(--text);
 }
 
@@ -1396,7 +1407,7 @@
   gap: var(--space-8);
   padding: 48px 56px;
   background:
-    radial-gradient(circle at 20% 0%, rgb(61 126 240 / 12%), transparent 55%),
+    radial-gradient(circle at 20% 0%, var(--auth-glow), transparent 55%),
     var(--surface-1);
   border-right: 1px solid var(--border);
 }
@@ -1451,9 +1462,16 @@
 }
 
 .auth-main {
+  position: relative;
   display: grid;
   place-items: center;
   padding: 48px var(--space-6);
+}
+
+.auth-theme-toggle {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
 }
 
 .auth-card {

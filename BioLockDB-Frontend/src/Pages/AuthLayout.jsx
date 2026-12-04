@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { DatabaseZap, Fingerprint, ScrollText } from "lucide-react";
 import Brand from "../Components/Brand";
+import ThemeToggle from "../Components/ThemeToggle";
 
 const POINTS = [
   {
@@ -50,6 +51,7 @@ export default function AuthLayout({ title, wide = false, children }) {
         <p className="auth-foot">BioLockDB · Biometric-Gated Row-Level Access Control System</p>
       </aside>
       <main className="auth-main">
+        <ThemeToggle className="icon-button auth-theme-toggle" />
         <div className={`auth-card${wide ? " auth-card--wide" : ""}`}>
           <div className="auth-mobile-brand">
             <Brand />

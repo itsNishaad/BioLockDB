@@ -2,6 +2,10 @@
 
 /* ------------------------------------------------------------------
    Design tokens. Every colour, size and radius in the app comes from here.
+   Colours come in two themes: dark (default) and light, selected by the
+   data-theme attribute on <html> (see public/theme-init.js and
+   src/hooks/useTheme.js). Text tokens meet WCAG AA (4.5:1) on every surface,
+   including the tinted "soft" backgrounds, in both themes.
    ------------------------------------------------------------------ */
 :root {
   color-scheme: dark;
@@ -12,6 +16,12 @@
   --surface-2: #162136;
   --surface-3: #1c2941;
   --overlay: rgb(5 9 18 / 72%);
+  --topbar-bg: rgb(11 18 32 / 92%);
+  --row-hover: rgb(22 33 54 / 60%);
+  --auth-glow: rgb(61 126 240 / 12%);
+  --selection: rgb(61 126 240 / 40%);
+  --segment-on: var(--surface-3);
+  --segment-shadow: none;
 
   /* Lines */
   --border: #22304a;
@@ -20,32 +30,39 @@
   /* Text */
   --text: #e8edf5;
   --text-2: #aab6c9;
-  --text-3: #7d8aa1;
+  --text-3: #8794aa;
   --text-inverse: #0b1220;
 
   /* Action */
-  --primary: #3d7ef0;
-  --primary-hover: #5591f5;
+  --primary: #2f6fe0;
+  --primary-hover: #2961cc;
   --primary-soft: rgb(61 126 240 / 14%);
   --primary-text: #8ab4ff;
+  --on-primary: #ffffff;
   --focus: #6ea2ff;
 
   /* Status (always paired with an icon or label, never colour alone) */
   --success: #3fb68b;
   --success-soft: rgb(63 182 139 / 13%);
+  --success-border: rgb(63 182 139 / 35%);
   --success-text: #7dd3b0;
   --warning: #e0a43a;
   --warning-soft: rgb(224 164 58 / 13%);
+  --warning-border: rgb(224 164 58 / 35%);
   --warning-text: #f0c470;
   --serious: #ef8a52;
   --serious-soft: rgb(239 138 82 / 14%);
   --serious-text: #f6ad82;
   --danger: #e5646e;
   --danger-soft: rgb(229 100 110 / 13%);
+  --danger-border: rgb(229 100 110 / 40%);
+  --danger-outline: rgb(229 100 110 / 45%);
   --danger-text: #f2959c;
+  --danger-solid: #c94953;
+  --danger-solid-hover: #bd3f4a;
   --neutral-soft: rgb(170 182 201 / 10%);
 
-  /* Chart series (validated for the dark surface, CVD-safe pair) */
+  /* Chart series (validated on this theme's surface-1: CVD-safe pair, >= 3:1 contrast) */
   --series-1: #338ced;
   --series-2: #e76624;
 
@@ -86,6 +103,63 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Light theme: cool grey base, white panels, same hues as the dark theme. */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f3f5f9;
+  --surface-1: #ffffff;
+  --surface-2: #f6f8fb;
+  --surface-3: #edf1f6;
+  --overlay: rgb(15 23 42 / 45%);
+  --topbar-bg: rgb(243 245 249 / 90%);
+  --row-hover: #f3f6fa;
+  --auth-glow: rgb(37 99 217 / 8%);
+  --selection: rgb(37 99 217 / 22%);
+  --segment-on: #ffffff;
+  --segment-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(15 23 42 / 10%);
+
+  --border: #dce2eb;
+  --border-strong: #b7c2d1;
+
+  --text: #0f1a2c;
+  --text-2: #44526a;
+  --text-3: #5d697e;
+  --text-inverse: #ffffff;
+
+  --primary: #2563d9;
+  --primary-hover: #1d55c2;
+  --primary-soft: rgb(37 99 217 / 10%);
+  --primary-text: #1d57c4;
+  --on-primary: #ffffff;
+  --focus: #2563d9;
+
+  --success: #1a8a5f;
+  --success-soft: rgb(26 138 95 / 11%);
+  --success-border: rgb(26 138 95 / 35%);
+  --success-text: #11694a;
+  --warning: #c27c0e;
+  --warning-soft: rgb(214 140 20 / 14%);
+  --warning-border: rgb(194 124 14 / 40%);
+  --warning-text: #8a5300;
+  --serious: #d0602c;
+  --serious-soft: rgb(219 105 50 / 13%);
+  --serious-text: #a2421a;
+  --danger: #c93a46;
+  --danger-soft: rgb(201 58 70 / 10%);
+  --danger-border: rgb(201 58 70 / 35%);
+  --danger-outline: rgb(201 58 70 / 45%);
+  --danger-text: #b02d3a;
+  --danger-solid: #c4343f;
+  --danger-solid-hover: #ad2b36;
+  --neutral-soft: rgb(68 82 106 / 8%);
+
+  --series-1: #257de0;
+  --series-2: #e76624;
+
+  --shadow-pop: 0 12px 32px rgb(15 23 42 / 14%);
 }
 
 *,
@@ -150,7 +224,7 @@ button:disabled {
 }
 
 ::selection {
-  background: rgb(61 126 240 / 40%);
+  background: var(--selection);
 }
 
 code,
